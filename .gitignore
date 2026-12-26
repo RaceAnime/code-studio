@@ -9,3 +9,6 @@
 *.keystore
 signing/
 dist/
+
+__pycache__/
+*.pyc
