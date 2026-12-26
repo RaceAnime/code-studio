@@ -89,13 +89,11 @@ int main(int argc, char **argv) {
     tcc_define_symbol(s, "__aarch64__", "1");
     tcc_undefine_symbol(s, "_FORTIFY_SOURCE");
 
-    /* Explicitly register critical stdio/errno symbols as a safety net */
+    /* Register stdio FILE* pointers & __errno (do NOT register exit — runmain.o provides it!) */
     tcc_add_symbol(s, "stdin", &stdin);
     tcc_add_symbol(s, "stdout", &stdout);
     tcc_add_symbol(s, "stderr", &stderr);
     tcc_add_symbol(s, "__errno", __errno);
-    tcc_add_symbol(s, "exit", exit);
-    tcc_add_symbol(s, "abort", abort);
 
     /* Auto-include compatibility shim for Bionic headers (no quotes for tcc_set_options) */
     snprintf(opt_buf, sizeof(opt_buf), "-include %s", compat_h);

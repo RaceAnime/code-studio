@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Patch TinyCC tccrun.c and tccelf.c for Android Scudo-safe W^X and in-memory libc lookup."""
+"""Patch TinyCC tccrun.c and tccelf.c for Android Scudo-safe W^X and direct Bionic dlsym."""
 import sys
 
 tccrun_path = sys.argv[1]
@@ -43,8 +43,48 @@ if tccelf_path:
     with open(tccelf_path, "r", encoding="utf-8") as f:
         esrc = f.read()
 
-    # On Android TCC_OUTPUT_MEMORY (-run), libc/pthread are already loaded in-process
-    # and resolved via dlsym(RTLD_DEFAULT, ...). Do NOT try to parse /system/lib64/libc.so!
+    # 1. Include dlfcn.h on Android for direct libc/libm/libdl symbol lookup
+    inc_anchor = '#include "tcc.h"'
+    if inc_anchor in esrc and "<dlfcn.h>" not in esrc:
+        esrc = esrc.replace(
+            inc_anchor,
+            '#include "tcc.h"\n#if defined(__ANDROID__)\n#include <dlfcn.h>\n#endif',
+            1,
+        )
+
+    # 2. On Android TCC_OUTPUT_MEMORY (-run), resolve directly via dlopen("libc.so"/"libm.so"/"libdl.so")
+    #    because Android's linker namespace can return NULL for RTLD_DEFAULT.
+    old_dlsym = (
+        "                if (!s1->nostdlib)\n"
+        "                    addr = dlsym(RTLD_DEFAULT, name_ud);"
+    )
+    new_dlsym = (
+        "                if (!s1->nostdlib)\n"
+        "                    addr = dlsym(RTLD_DEFAULT, name_ud);\n"
+        "#if defined(__ANDROID__)\n"
+        "                if (addr == NULL) {\n"
+        "                    static void *bionic_libs[4];\n"
+        "                    static int bionic_init = 0;\n"
+        "                    int bi;\n"
+        "                    if (!bionic_init) {\n"
+        "                        bionic_init = 1;\n"
+        "                        bionic_libs[0] = dlopen(\"libc.so\", RTLD_LAZY | RTLD_GLOBAL);\n"
+        "                        bionic_libs[1] = dlopen(\"libm.so\", RTLD_LAZY | RTLD_GLOBAL);\n"
+        "                        bionic_libs[2] = dlopen(\"libdl.so\", RTLD_LAZY | RTLD_GLOBAL);\n"
+        "                        bionic_libs[3] = dlopen(NULL, RTLD_LAZY);\n"
+        "                    }\n"
+        "                    for (bi = 0; bi < 4 && addr == NULL; bi++) {\n"
+        "                        if (bionic_libs[bi])\n"
+        "                            addr = dlsym(bionic_libs[bi], name_ud);\n"
+        "                    }\n"
+        "                }\n"
+        "#endif"
+    )
+    if old_dlsym not in esrc:
+        raise SystemExit("ERROR: could not find dlsym(RTLD_DEFAULT, name_ud) in tccelf.c")
+    esrc = esrc.replace(old_dlsym, new_dlsym, 1)
+
+    # 3. Skip parsing /system/lib64/libc.so and libpthread.so on disk in TCC_OUTPUT_MEMORY mode
     old_libc = '        tcc_add_library(s1, "c");'
     new_libc = (
         '        if (s1->output_type != TCC_OUTPUT_MEMORY)\n'
@@ -67,4 +107,4 @@ if tccelf_path:
 
     with open(tccelf_path, "w", encoding="utf-8") as f:
         f.write(esrc)
-    print("Patched tccelf.c successfully to skip /system/lib64/libc.so in TCC_OUTPUT_MEMORY mode.")
+    print("Patched tccelf.c successfully (direct Bionic dlsym + skip /system/lib64/libc.so).")
