@@ -131,6 +131,17 @@ for entry in os.listdir(src):
         shutil.copy2(s_path, d_path)
         copied += 1
 print(f"Copied {copied} Bionic C/POSIX header files into sysroot.")
+
+# Ensure Bionic headers with Clang-only function overloading (e.g. bits/ioctl.h) parse cleanly under TCC
+ioctl_h = os.path.join(dst, "bits", "ioctl.h")
+if os.path.exists(ioctl_h):
+    txt = open(ioctl_h, "r", encoding="utf-8").read()
+    # Guard the duplicate unsigned ioctl overload that Clang allows via __overloadable
+    marker = "int ioctl(int __fd, unsigned __op, ...);"
+    if marker in txt and "#if defined(__clang__)" not in txt:
+        txt = txt.replace(marker, "#if defined(__clang__)\n" + marker + "\n#endif")
+    with open(ioctl_h, "w", encoding="utf-8") as f:
+        f.write(txt)
 PYEOF
 
 echo "=== 6. Smoke-testing Bionic C headers with aarch64 cross-TCC ==="
@@ -196,7 +207,11 @@ EOF
   -D__ANDROID__=1 -D__ANDROID_API__=26 -D_GNU_SOURCE=1 -D__BIONIC__=1 -D__LP64__=1 -D__aarch64__=1 \
   -U_FORTIFY_SOURCE \
   -include "$STAGE/tcc/coderace_compat.h" \
-  -c "$BUILD_TMP/test_all_libs.c" -o "$BUILD_TMP/test_all_libs.o"
+  -c "$BUILD_TMP/test_all_libs.c" -o "$BUILD_TMP/test_all_libs.o" || {
+    echo "=== Debug bits/ioctl.h lines 45-70 ==="
+    sed -n '45,70p' "$STAGE/include/bits/ioctl.h" || true
+    exit 1
+  }
 echo "SUCCESS: ALL 29 C/POSIX headers parsed and compiled cleanly with aarch64-tcc!"
 
 echo "=== 7. Copying artifacts into Android project ==="

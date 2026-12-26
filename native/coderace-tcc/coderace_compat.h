@@ -62,6 +62,9 @@
 #ifndef __BIONIC_DISABLE_MALLOC_USABLE_SIZE_FORTIFY_WARNINGS
 #define __BIONIC_DISABLE_MALLOC_USABLE_SIZE_FORTIFY_WARNINGS 1
 #endif
+#ifndef BIONIC_IOCTL_NO_SIGNEDNESS_OVERLOAD
+#define BIONIC_IOCTL_NO_SIGNEDNESS_OVERLOAD 1
+#endif
 
 #ifndef __builtin_expect
 #define __builtin_expect(expr, expected) (expr)
