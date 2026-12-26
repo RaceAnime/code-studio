@@ -38,7 +38,8 @@ object MiniPythonRunner {
         code: String,
         stdin: String = "",
         onOutput: ((String) -> Unit)? = null,
-        onWaitInput: (() -> String?)? = null
+        onWaitInput: (() -> String?)? = null,
+        echoInput: Boolean = true
     ): CodeRunResult {
         val startMs = System.currentTimeMillis()
         var waitTotalMs = 0L
@@ -336,7 +337,8 @@ object MiniPythonRunner {
                                     val entered = onWaitInput()
                                     waitTotalMs += (System.currentTimeMillis() - tWait)
                                     if (entered == null) error("Execution cancelled while waiting for input")
-                                    emit("$entered\n")
+                                    if (echoInput) emit("$entered\n")
+                                    else stdout.append("$entered\n")
                                     entered
                                 } else ""
                             },

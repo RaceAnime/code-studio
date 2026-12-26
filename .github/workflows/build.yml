@@ -27,6 +27,11 @@ jobs:
         with:
           gradle-version: "8.10.2"
 
+      - name: Build offline C compiler (TinyCC + full Bionic C headers)
+        run: |
+          chmod +x native/coderace-tcc/build_android_tcc.sh
+          bash native/coderace-tcc/build_android_tcc.sh
+
       - name: Decode release keystore (if configured)
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}

@@ -35,7 +35,8 @@ object MiniCLikeRunner {
         code: String,
         stdin: String = "",
         onOutput: ((String) -> Unit)? = null,
-        onWaitInput: (() -> String?)? = null
+        onWaitInput: (() -> String?)? = null,
+        echoInput: Boolean = true
     ): CodeRunResult {
         val startMs = System.currentTimeMillis()
         var waitTotalMs = 0L
@@ -96,8 +97,9 @@ object MiniCLikeRunner {
                 val entered = onWaitInput()
                 waitTotalMs += (System.currentTimeMillis() - tWait)
                 if (entered == null) error("Execution cancelled while waiting for input")
-                // Echo user input just like a real terminal!
-                emit("$entered\n")
+                // Echo user input only when the terminal hasn't already echoed it inline
+                if (echoInput) emit("$entered\n")
+                else stdout.append("$entered\n")
                 if (asLine) return entered
                 val parts = entered.trim().split(Regex("[\\s,]+")).filter { it.isNotEmpty() }
                 if (parts.isEmpty()) return ""

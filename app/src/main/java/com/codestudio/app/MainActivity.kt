@@ -33,6 +33,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,11 +56,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Cloud
@@ -104,15 +102,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
@@ -130,6 +132,7 @@ import com.codestudio.app.engine.CodeRunResult
 import com.codestudio.app.engine.LocalDbRunner
 import com.codestudio.app.engine.MiniCLikeRunner
 import com.codestudio.app.engine.MiniPythonRunner
+import com.codestudio.app.engine.NativeCRunner
 import com.codestudio.app.engine.OnlineCodeRunner
 import com.codestudio.app.engine.RunMode
 import com.codestudio.app.engine.SyntaxHighlighter
@@ -340,9 +343,12 @@ private fun CodeRaceRoot(
     var editorValue by remember(activeFile?.id) { mutableStateOf(TextFieldValue(activeFile?.content.orEmpty())) }
     var activeLang by remember(activeFile?.id) { mutableStateOf(activeFile?.language ?: CodeLanguage.C) }
 
-    // Unified interactive Terminal state (ONE single tab for output + live stdin!)
-    var terminalInput by remember { mutableStateOf("") }
-    var liveOutput by remember { mutableStateOf("") }
+    // Unified VS Code-style integrated terminal state (NO separate input bar!)
+    var committedOutput by remember { mutableStateOf("") }
+    var pendingInput by remember { mutableStateOf("") }
+    var terminalSelection by remember { mutableStateOf(TextRange.Zero) }
+    var errRanges by remember { mutableStateOf<List<Pair<Int, Int>>>(emptyList()) }
+    var activeNativeSession by remember { mutableStateOf<NativeCRunner.Session?>(null) }
     var waitingForInput by remember { mutableStateOf(false) }
     val inputQueue = remember { LinkedBlockingQueue<String>() }
     val cancelSignal = remember { "__CANCEL__" }
@@ -350,6 +356,10 @@ private fun CodeRaceRoot(
     var running by remember { mutableStateOf(false) }
     var showHtmlPreview by remember { mutableStateOf(false) }
     var htmlPreview by remember { mutableStateOf("") }
+
+    val terminalFocus = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val nativeCAvailable = remember { NativeCRunner.isAvailable(context) }
 
     var showFiles by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
@@ -363,8 +373,16 @@ private fun CodeRaceRoot(
     var updateInfo by remember { mutableStateOf<UpdateCheckResult?>(null) }
 
     val termScroll = rememberScrollState()
-    LaunchedEffect(liveOutput, result?.output, waitingForInput) {
+    LaunchedEffect(committedOutput, pendingInput, waitingForInput) {
         termScroll.animateScrollTo(termScroll.maxValue)
+    }
+    LaunchedEffect(running, waitingForInput) {
+        if (running || waitingForInput) {
+            runCatching {
+                terminalFocus.requestFocus()
+                keyboardController?.show()
+            }
+        }
     }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -385,7 +403,19 @@ private fun CodeRaceRoot(
         }
     }
 
+    fun appendTerminalChunk(chunk: String, isError: Boolean = false) {
+        if (chunk.isEmpty()) return
+        val start = committedOutput.length
+        committedOutput += chunk
+        if (isError) {
+            errRanges = errRanges + (start to committedOutput.length)
+        }
+        terminalSelection = TextRange((committedOutput + pendingInput).length)
+    }
+
     fun stopExecution() {
+        activeNativeSession?.stop()
+        activeNativeSession = null
         if (waitingForInput) {
             inputQueue.offer(cancelSignal)
         }
@@ -393,12 +423,13 @@ private fun CodeRaceRoot(
         running = false
     }
 
-    fun submitTerminalInput() {
-        val text = terminalInput
-        if (waitingForInput) {
-            terminalInput = ""
+    fun submitTerminalLine(line: String) {
+        val session = activeNativeSession
+        if (session != null) {
+            session.sendLine(line)
+        } else {
             waitingForInput = false
-            inputQueue.offer(text)
+            inputQueue.offer(line)
         }
     }
 
@@ -431,20 +462,31 @@ private fun CodeRaceRoot(
         persist()
         val code = editorValue.text
         val lang = activeLang
+        val preTypedStdin = pendingInput
         inputQueue.clear()
         waitingForInput = false
-        liveOutput = ""
+        activeNativeSession?.stop()
+        activeNativeSession = null
+        committedOutput = ""
+        pendingInput = ""
+        terminalSelection = TextRange.Zero
+        errRanges = emptyList()
         result = null
 
         if (lang == CodeLanguage.HTML) {
             htmlPreview = code
             showHtmlPreview = true
-            result = CodeRunResult("Live HTML/CSS/JS preview updated.", "", 0L, "Local Preview", isInfo = true)
+            val info = "Live HTML/CSS/JS preview updated."
+            committedOutput = info
+            result = CodeRunResult(info, "", 0L, "Local Preview", isInfo = true)
             return
         }
         showHtmlPreview = false
         if (lang == CodeLanguage.JSON) {
-            result = LocalDbRunner.validateJson(code)
+            val res = LocalDbRunner.validateJson(code)
+            result = res
+            if (res.output.isNotEmpty()) appendTerminalChunk(res.output)
+            if (res.error.isNotEmpty()) appendTerminalChunk(res.error, isError = true)
             return
         }
         val useOnline = when (runMode) {
@@ -453,68 +495,145 @@ private fun CodeRaceRoot(
             RunMode.AUTO -> !lang.offlineCapable && lang.wandboxCompiler != null
         }
         running = true
-        val preTypedStdin = terminalInput
         if (useOnline) {
             scope.launch {
                 val res = withContext(Dispatchers.IO) { OnlineCodeRunner.execute(lang, code, preTypedStdin) }
                 result = res
-                liveOutput = res.output
+                if (res.output.isNotEmpty()) appendTerminalChunk(res.output)
+                if (res.error.isNotEmpty()) {
+                    if (committedOutput.isNotEmpty() && !committedOutput.endsWith("\n")) appendTerminalChunk("\n")
+                    appendTerminalChunk(res.error, isError = true)
+                }
                 running = false
             }
         } else {
-            // In interactive Offline mode, clear the pre-typed box once consumed so user can type subsequent prompts cleanly!
-            val seedStdin = preTypedStdin
-            terminalInput = ""
             when (lang) {
                 CodeLanguage.JAVASCRIPT -> runJsOffline(code)
                 CodeLanguage.PYTHON -> scope.launch {
                     val res = withContext(Dispatchers.Default) {
                         MiniPythonRunner.run(
                             code = code,
-                            stdin = seedStdin,
-                            onOutput = { txt -> mainHandler.post { liveOutput = txt } },
+                            stdin = preTypedStdin,
+                            onOutput = { txt ->
+                                mainHandler.post {
+                                    committedOutput = txt
+                                    terminalSelection = TextRange((committedOutput + pendingInput).length)
+                                }
+                            },
                             onWaitInput = {
                                 mainHandler.post { waitingForInput = true }
                                 val v = inputQueue.take()
                                 mainHandler.post { waitingForInput = false }
                                 if (v == cancelSignal) null else v
-                            }
+                            },
+                            echoInput = false
                         ).copy(engineLabel = "Offline Python")
                     }
                     result = res
-                    liveOutput = res.output
+                    committedOutput = res.output
+                    if (res.error.isNotEmpty()) {
+                        if (committedOutput.isNotEmpty() && !committedOutput.endsWith("\n")) appendTerminalChunk("\n")
+                        appendTerminalChunk(res.error, isError = true)
+                    }
                     waitingForInput = false
                     running = false
                 }
-                CodeLanguage.C, CodeLanguage.CPP, CodeLanguage.JAVA -> scope.launch {
+                CodeLanguage.C -> if (nativeCAvailable) {
+                    scope.launch {
+                        val res = withContext(Dispatchers.IO) {
+                            NativeCRunner.run(
+                                context = context,
+                                code = code,
+                                initialStdin = preTypedStdin,
+                                onSessionReady = { session ->
+                                    mainHandler.post { activeNativeSession = session }
+                                },
+                                onStdoutChunk = { chunk ->
+                                    mainHandler.post { appendTerminalChunk(chunk, isError = false) }
+                                },
+                                onStderrChunk = { chunk ->
+                                    mainHandler.post { appendTerminalChunk(chunk, isError = true) }
+                                }
+                            )
+                        }
+                        activeNativeSession = null
+                        result = res
+                        running = false
+                    }
+                } else {
+                    scope.launch {
+                        val res = withContext(Dispatchers.Default) {
+                            MiniCLikeRunner.run(
+                                lang = lang,
+                                code = code,
+                                stdin = preTypedStdin,
+                                onOutput = { txt ->
+                                    mainHandler.post {
+                                        committedOutput = txt
+                                        terminalSelection = TextRange((committedOutput + pendingInput).length)
+                                    }
+                                },
+                                onWaitInput = {
+                                    mainHandler.post { waitingForInput = true }
+                                    val v = inputQueue.take()
+                                    mainHandler.post { waitingForInput = false }
+                                    if (v == cancelSignal) null else v
+                                },
+                                echoInput = false
+                            )
+                        }
+                        result = res
+                        committedOutput = res.output
+                        if (res.error.isNotEmpty()) {
+                            if (committedOutput.isNotEmpty() && !committedOutput.endsWith("\n")) appendTerminalChunk("\n")
+                            appendTerminalChunk(res.error, isError = true)
+                        }
+                        waitingForInput = false
+                        running = false
+                    }
+                }
+                CodeLanguage.CPP, CodeLanguage.JAVA -> scope.launch {
                     val res = withContext(Dispatchers.Default) {
                         MiniCLikeRunner.run(
                             lang = lang,
                             code = code,
-                            stdin = seedStdin,
-                            onOutput = { txt -> mainHandler.post { liveOutput = txt } },
+                            stdin = preTypedStdin,
+                            onOutput = { txt ->
+                                mainHandler.post {
+                                    committedOutput = txt
+                                    terminalSelection = TextRange((committedOutput + pendingInput).length)
+                                }
+                            },
                             onWaitInput = {
                                 mainHandler.post { waitingForInput = true }
                                 val v = inputQueue.take()
                                 mainHandler.post { waitingForInput = false }
                                 if (v == cancelSignal) null else v
-                            }
+                            },
+                            echoInput = false
                         )
                     }
                     result = res
-                    liveOutput = res.output
+                    committedOutput = res.output
+                    if (res.error.isNotEmpty()) {
+                        if (committedOutput.isNotEmpty() && !committedOutput.endsWith("\n")) appendTerminalChunk("\n")
+                        appendTerminalChunk(res.error, isError = true)
+                    }
                     waitingForInput = false
                     running = false
                 }
                 CodeLanguage.SQL -> scope.launch {
                     val res = withContext(Dispatchers.Default) { LocalDbRunner.runSql(code) }
                     result = res
-                    liveOutput = res.output
+                    if (res.output.isNotEmpty()) appendTerminalChunk(res.output)
+                    if (res.error.isNotEmpty()) appendTerminalChunk(res.error, isError = true)
                     running = false
                 }
                 else -> {
                     running = false
-                    result = CodeRunResult("", "${lang.label} requires Online mode. Open Settings or tap the Online pill.", 0L, "Offline")
+                    val msg = "${lang.label} requires Online mode. Tap the Online pill above."
+                    result = CodeRunResult("", msg, 0L, "Offline")
+                    appendTerminalChunk(msg, isError = true)
                 }
             }
         }
@@ -555,7 +674,11 @@ private fun CodeRaceRoot(
                 }
                 addJavascriptInterface(JsConsoleBridge(mainHandler) { out, err, ms ->
                     running = false
-                    liveOutput = out
+                    committedOutput = out
+                    if (err.isNotEmpty()) {
+                        if (committedOutput.isNotEmpty() && !committedOutput.endsWith("\n")) appendTerminalChunk("\n")
+                        appendTerminalChunk(err, isError = true)
+                    }
                     result = CodeRunResult(out, err, ms, "Offline JS (ES6+)")
                 }, "CsJs")
                 webViewClient = object : WebViewClient() {
@@ -782,59 +905,90 @@ private fun CodeRaceRoot(
 
             Spacer(Modifier.height(8.dp))
 
-            // SINGLE UNIFIED INTERACTIVE TERMINAL (output + live stdin in one clean tab!)
+            // VS CODE-STYLE INTEGRATED TERMINAL (single surface — type right after the prompt & press Enter!)
+            val termBg = if (darkMode) Color(0xFF07131C) else Color(0xFFF6FBFD)
+            val termVisualTransform = remember(errRanges, darkMode, accent) {
+                VisualTransformation { text ->
+                    val raw = text.text
+                    val builder = AnnotatedString.Builder(raw)
+                    for ((s, e) in errRanges) {
+                        val safeS = s.coerceIn(0, raw.length)
+                        val safeE = e.coerceIn(safeS, raw.length)
+                        if (safeE > safeS) {
+                            builder.addStyle(SpanStyle(color = Color(0xFFEF4444)), safeS, safeE)
+                        }
+                    }
+                    TransformedText(builder.toAnnotatedString(), OffsetMapping.Identity)
+                }
+            }
+            val termInteraction = remember { MutableInteractionSource() }
+
             Box(
                 modifier = Modifier
                     .weight(0.45f)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
-                    .background(cardBg)
-                    .border(if (waitingForInput) 2.dp else 1.dp, if (waitingForInput) accent else cardBorder, RoundedCornerShape(18.dp))
+                    .background(termBg)
+                    .border(
+                        if (running || waitingForInput) 1.5.dp else 1.dp,
+                        if (waitingForInput) accent else cardBorder,
+                        RoundedCornerShape(18.dp)
+                    )
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    // Header row inside Terminal
+                    // Compact VS Code-style header bar
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth().background(gutterBg).padding(horizontal = 12.dp, vertical = 7.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(gutterBg)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Rounded.Terminal, null, tint = accent, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Terminal, null, tint = accent, modifier = Modifier.size(15.dp))
                             Text(
                                 when {
-                                    waitingForInput -> "Waiting for input…"
-                                    running -> "Running…"
+                                    waitingForInput || (running && activeNativeSession != null) -> "TERMINAL · type & press Enter"
+                                    running -> "TERMINAL · running…"
                                     result != null -> buildString {
-                                        append(result!!.engineLabel.ifBlank { "Terminal" })
+                                        append(result!!.engineLabel.ifBlank { "TERMINAL" })
                                         if (result!!.elapsedMs > 0) append(" · ${result!!.elapsedMs} ms")
                                     }
-                                    else -> "Terminal"
+                                    activeLang == CodeLanguage.C && nativeCAvailable && runMode != RunMode.ONLINE ->
+                                        "TERMINAL · Offline C (Full Bionic)"
+                                    else -> "TERMINAL"
                                 },
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (waitingForInput) accent else muted
+                                color = if (waitingForInput || (running && activeNativeSession != null)) accent else muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (activeLang == CodeLanguage.HTML) {
                                 Text(
-                                    if (showHtmlPreview) "Code Log" else "Preview",
+                                    if (showHtmlPreview) "Terminal" else "Preview",
                                     fontSize = 11.sp, fontWeight = FontWeight.Bold, color = accent,
                                     modifier = Modifier.clickable { showHtmlPreview = !showHtmlPreview }
                                 )
                             }
-                            if (liveOutput.isNotEmpty() || (result?.error.orEmpty().isNotEmpty())) {
+                            if (committedOutput.isNotEmpty() || pendingInput.isNotEmpty()) {
                                 Icon(
                                     Icons.Rounded.ContentCopy, "Copy", tint = accent,
                                     modifier = Modifier.size(16.dp).clickable {
                                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        val txt = listOf(liveOutput, result?.error.orEmpty()).filter { it.isNotBlank() }.joinToString("\n")
-                                        cm.setPrimaryClip(ClipData.newPlainText("Terminal", txt))
-                                        Toast.makeText(context, "Copied output", Toast.LENGTH_SHORT).show()
+                                        cm.setPrimaryClip(ClipData.newPlainText("Terminal", committedOutput + pendingInput))
+                                        Toast.makeText(context, "Copied terminal", Toast.LENGTH_SHORT).show()
                                     }
                                 )
                                 Text("Clear", fontSize = 11.sp, color = muted, modifier = Modifier.clickable {
-                                    liveOutput = ""; result = null; terminalInput = ""
+                                    committedOutput = ""
+                                    pendingInput = ""
+                                    terminalSelection = TextRange.Zero
+                                    errRanges = emptyList()
+                                    result = null
                                 })
                             }
                         }
@@ -860,76 +1014,107 @@ private fun CodeRaceRoot(
                             modifier = Modifier.weight(1f).fillMaxWidth()
                         )
                     } else {
-                        // Scrollable live terminal output
-                        Column(
+                        // Single unified interactive VS Code-style terminal surface
+                        val combined = committedOutput + pendingInput
+                        val displaySelection = TextRange(
+                            terminalSelection.start.coerceIn(0, combined.length),
+                            terminalSelection.end.coerceIn(0, combined.length)
+                        )
+                        Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
+                                .clickable(
+                                    interactionSource = termInteraction,
+                                    indication = null
+                                ) {
+                                    terminalSelection = TextRange(combined.length)
+                                    terminalFocus.requestFocus()
+                                    keyboardController?.show()
+                                }
                                 .padding(horizontal = 12.dp, vertical = 8.dp)
                                 .verticalScroll(termScroll)
                         ) {
-                            val errText = result?.error.orEmpty()
-                            if (liveOutput.isEmpty() && errText.isEmpty() && !running) {
+                            if (combined.isEmpty() && !running) {
                                 Text(
-                                    "Tap ▶ Run to execute your program.\nOffline mode asks for scanf / cin / Scanner / input() values right below.\nOnline mode uses any inputs typed below before running.",
-                                    fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = muted
-                                )
-                            } else {
-                                if (liveOutput.isNotEmpty()) {
-                                    Text(liveOutput, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = if (result?.isInfo == true) muted else ink)
-                                }
-                                if (errText.isNotEmpty()) {
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(errText, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Color(0xFFEF4444))
-                                }
-                            }
-                        }
-
-                        // Integrated single stdin input bar right inside Terminal!
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(if (waitingForInput) accent.copy(alpha = 0.14f) else gutterBg)
-                                .border(0.5.dp, if (waitingForInput) accent else cardBorder)
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            Text("> ", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = accent, fontSize = 14.sp)
-                            Box(modifier = Modifier.weight(1f)) {
-                                if (terminalInput.isEmpty()) {
-                                    Text(
-                                        if (waitingForInput) "Type input & press Send…" else "Optional stdin (space/newline separated)…",
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.sp,
-                                        color = if (waitingForInput) accent.copy(alpha = 0.85f) else muted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                BasicTextField(
-                                    value = terminalInput,
-                                    onValueChange = { terminalInput = it },
-                                    singleLine = !waitingForInput && runMode == RunMode.ONLINE,
-                                    maxLines = 3,
-                                    textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = ink),
-                                    cursorBrush = SolidColor(accent),
-                                    keyboardOptions = KeyboardOptions(imeAction = if (waitingForInput) ImeAction.Send else ImeAction.Default),
-                                    keyboardActions = KeyboardActions(onSend = { submitTerminalInput() }),
-                                    modifier = Modifier.fillMaxWidth()
+                                    if (runMode == RunMode.ONLINE) {
+                                        "Online mode: type any stdin lines here before tapping ▶ Run."
+                                    } else {
+                                        "Tap ▶ Run to start. Output & input appear right here — just type after any prompt and press Enter."
+                                    },
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 17.sp,
+                                    color = muted
                                 )
                             }
-                            if (waitingForInput) {
-                                Spacer(Modifier.width(6.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(accent)
-                                        .clickable { submitTerminalInput() }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                                ) {
-                                    Icon(Icons.AutoMirrored.Rounded.Send, "Send input", tint = onAccent, modifier = Modifier.size(16.dp))
-                                }
-                            }
+                            BasicTextField(
+                                value = TextFieldValue(combined, displaySelection),
+                                onValueChange = { tv ->
+                                    val newVal = tv.text
+                                    if (newVal == combined) {
+                                        terminalSelection = tv.selection
+                                    } else if (running) {
+                                        if (!newVal.startsWith(committedOutput)) {
+                                            // Lock committed program output so Backspace can never erase it
+                                            val delta = newVal.length - combined.length
+                                            if (delta > 0) {
+                                                val insEnd = tv.selection.start.coerceIn(0, newVal.length)
+                                                val insStart = (insEnd - delta).coerceIn(0, insEnd)
+                                                val inserted = newVal.substring(insStart, insEnd)
+                                                if (inserted.contains('\n')) {
+                                                    val merged = pendingInput + inserted
+                                                    val nlIdx = merged.lastIndexOf('\n')
+                                                    val block = merged.substring(0, nlIdx)
+                                                    val rem = merged.substring(nlIdx + 1)
+                                                    committedOutput += block + "\n"
+                                                    pendingInput = rem
+                                                    block.split('\n').forEach { submitTerminalLine(it) }
+                                                } else {
+                                                    pendingInput += inserted
+                                                }
+                                            }
+                                            terminalSelection = TextRange((committedOutput + pendingInput).length)
+                                        } else {
+                                            val rawSuffix = newVal.substring(committedOutput.length)
+                                            val nlIdx = rawSuffix.lastIndexOf('\n')
+                                            if (nlIdx >= 0) {
+                                                val linesBlock = rawSuffix.substring(0, nlIdx)
+                                                val remainder = rawSuffix.substring(nlIdx + 1)
+                                                committedOutput += linesBlock + "\n"
+                                                pendingInput = remainder
+                                                terminalSelection = TextRange((committedOutput + pendingInput).length)
+                                                linesBlock.split('\n').forEach { submitTerminalLine(it) }
+                                            } else {
+                                                pendingInput = rawSuffix
+                                                terminalSelection = tv.selection
+                                            }
+                                        }
+                                    } else {
+                                        // Idle: let user type pre-run stdin (used in Online mode or quick batch input) directly in terminal
+                                        if (committedOutput.isEmpty()) {
+                                            pendingInput = newVal
+                                            terminalSelection = tv.selection
+                                        } else if (newVal.startsWith(committedOutput)) {
+                                            pendingInput = newVal.substring(committedOutput.length)
+                                            terminalSelection = tv.selection
+                                        } else {
+                                            terminalSelection = TextRange(combined.length)
+                                        }
+                                    }
+                                },
+                                visualTransformation = termVisualTransform,
+                                textStyle = TextStyle(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp,
+                                    lineHeight = 18.sp,
+                                    color = if (result?.isInfo == true) muted else ink
+                                ),
+                                cursorBrush = SolidColor(accent),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(terminalFocus)
+                            )
                         }
                     }
                 }

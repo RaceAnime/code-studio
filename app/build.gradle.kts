@@ -14,8 +14,12 @@ android {
         applicationId = "com.codestudio.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2000
-        versionName = "2.0.0"
+        versionCode = 3000
+        versionName = "3.0.0"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
 
         vectorDrawables {
             useSupportLibrary = true
@@ -73,6 +77,10 @@ android {
     }
 
     packaging {
+        jniLibs {
+            // Extract libtcc.so into nativeLibraryDir so Android permits executing it offline
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
