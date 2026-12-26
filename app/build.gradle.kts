@@ -14,8 +14,8 @@ android {
         applicationId = "com.codestudio.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3000
-        versionName = "3.0.0"
+        versionCode = 3001
+        versionName = "3.0.1"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

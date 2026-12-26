@@ -55,7 +55,6 @@ int main(int argc, char **argv) {
     }
 
     tcc_set_error_func(s, NULL, on_tcc_error);
-    tcc_set_output_type(s, TCC_OUTPUT_MEMORY);
 
     char tcc_dir[PATH_MAX];
     char tcc_inc[PATH_MAX];
@@ -70,8 +69,13 @@ int main(int argc, char **argv) {
     join_path(arch_inc, sizeof(arch_inc), sysroot, "include/aarch64-linux-android");
     join_path(compat_h, sizeof(compat_h), sysroot, "tcc/coderace_compat.h");
 
-    /* Order matters: TCC builtins first, then Bionic headers, then arch-specific headers */
+    /* CRITICAL: set lib path & -nostdinc BEFORE tcc_set_output_type so {B} expands to sysroot/tcc! */
     tcc_set_lib_path(s, tcc_dir);
+    tcc_set_options(s, "-nostdinc");
+    tcc_set_output_type(s, TCC_OUTPUT_MEMORY);
+    tcc_add_library_path(s, tcc_dir);
+
+    /* Order matters: TCC builtins first, then Bionic headers, then arch-specific headers */
     tcc_add_sysinclude_path(s, tcc_inc);
     tcc_add_sysinclude_path(s, bionic_inc);
     tcc_add_sysinclude_path(s, arch_inc);

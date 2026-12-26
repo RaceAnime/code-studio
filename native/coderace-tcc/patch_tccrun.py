@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""Patch TinyCC tccrun.c to allocate JIT pages via mmap/munmap instead of malloc/free.
-
-This prevents mprotect(PROT_READ|PROT_EXEC) from touching Android Scudo allocator
-pages on Android 11–16 devices (and honors dynamic 4KB / 16KB PAGESIZE).
-"""
+"""Patch TinyCC tccrun.c and tccelf.c for Android Scudo-safe W^X and in-memory libc lookup."""
 import sys
 
-path = sys.argv[1]
-with open(path, "r", encoding="utf-8") as f:
+tccrun_path = sys.argv[1]
+tccelf_path = sys.argv[2] if len(sys.argv) > 2 else None
+
+with open(tccrun_path, "r", encoding="utf-8") as f:
     src = f.read()
 
 old_alloc = "    ptr = tcc_malloc(size += PAGESIZE); /* one extra page to align malloc memory */"
@@ -32,13 +30,41 @@ if old_free not in src:
 
 src = src.replace(old_alloc, new_alloc, 1).replace(old_free, new_free, 1)
 
-# Also ensure CONFIG_RUNMEM_RO defaults to 1 on Android
 old_ro = "# ifdef __APPLE__"
 new_ro = "# if defined(__APPLE__) || defined(__ANDROID__)"
 if old_ro in src:
     src = src.replace(old_ro, new_ro, 1)
 
-with open(path, "w", encoding="utf-8") as f:
+with open(tccrun_path, "w", encoding="utf-8") as f:
     f.write(src)
-
 print("Patched tccrun.c successfully for Android Scudo-safe W^X mmap/munmap.")
+
+if tccelf_path:
+    with open(tccelf_path, "r", encoding="utf-8") as f:
+        esrc = f.read()
+
+    # On Android TCC_OUTPUT_MEMORY (-run), libc/pthread are already loaded in-process
+    # and resolved via dlsym(RTLD_DEFAULT, ...). Do NOT try to parse /system/lib64/libc.so!
+    old_libc = '        tcc_add_library(s1, "c");'
+    new_libc = (
+        '        if (s1->output_type != TCC_OUTPUT_MEMORY)\n'
+        '            tcc_add_library(s1, "c");'
+    )
+    if old_libc not in esrc:
+        raise SystemExit("ERROR: could not find tcc_add_library(s1, \"c\") in tccelf.c")
+    esrc = esrc.replace(old_libc, new_libc, 1)
+
+    old_pth = (
+        '        if (lpthread)\n'
+        '            tcc_add_library(s1, "pthread");'
+    )
+    new_pth = (
+        '        if (lpthread && s1->output_type != TCC_OUTPUT_MEMORY)\n'
+        '            tcc_add_library(s1, "pthread");'
+    )
+    if old_pth in esrc:
+        esrc = esrc.replace(old_pth, new_pth, 1)
+
+    with open(tccelf_path, "w", encoding="utf-8") as f:
+        f.write(esrc)
+    print("Patched tccelf.c successfully to skip /system/lib64/libc.so in TCC_OUTPUT_MEMORY mode.")

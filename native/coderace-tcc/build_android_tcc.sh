@@ -32,8 +32,8 @@ echo "=== 1. Cloning TinyCC (mob branch) ==="
 git clone --depth 1 --branch mob https://github.com/TinyCC/tinycc.git "$BUILD_TMP/tinycc"
 cd "$BUILD_TMP/tinycc"
 
-echo "=== 2. Patching tccrun.c for Android Scudo-safe W^X ==="
-python3 "$NATIVE_DIR/patch_tccrun.py" "$BUILD_TMP/tinycc/tccrun.c"
+echo "=== 2. Patching tccrun.c and tccelf.c for Android Scudo-safe W^X & Bionic -run ==="
+python3 "$NATIVE_DIR/patch_tccrun.py" "$BUILD_TMP/tinycc/tccrun.c" "$BUILD_TMP/tinycc/tccelf.c"
 
 echo "=== 3. Building host cross-tcc (x86_64 -> arm64) for CI header verification ==="
 HOST_OUT="$BUILD_TMP/host-tcc"
@@ -56,9 +56,9 @@ cat > config.h <<'EOF'
 #define GCC_MAJOR 0
 #define GCC_MINOR 0
 #define CONFIG_TCCDIR "/data/local/tmp/tcc"
-#define CONFIG_TCC_CRTPREFIX "/system/lib64"
-#define CONFIG_TCC_SYSINCLUDEPATHS "{B}/include:{B}/../include:{B}/../include/aarch64-linux-android"
-#define CONFIG_TCC_LIBPATHS "{B}:/system/lib64"
+#define CONFIG_TCC_CRTPREFIX "{B}"
+#define CONFIG_TCC_SYSINCLUDEPATHS "{B}/include"
+#define CONFIG_TCC_LIBPATHS "{B}"
 #define CONFIG_TCC_ELFINTERP "/system/bin/linker64"
 #define CONFIG_RUNMEM_RO 1
 #define CONFIG_TCC_BCHECK 0
@@ -220,6 +220,7 @@ cp "$BUILD_TMP/libtcc.so" "$REPO_ROOT/app/src/main/jniLibs/arm64-v8a/libtcc.so"
 chmod 755 "$REPO_ROOT/app/src/main/jniLibs/arm64-v8a/libtcc.so"
 
 rm -f "$REPO_ROOT/app/src/main/assets/tcc_sysroot.zip"
-(cd "$STAGE" && zip -9 -r -q "$REPO_ROOT/app/src/main/assets/tcc_sysroot.zip" .)
+(cd "$STAGE" && zip -9 -r -q "$REPO_ROOT/app/src/main/assets/tcc_sysroot.zip" tcc include)
+unzip -l "$REPO_ROOT/app/src/main/assets/tcc_sysroot.zip" | grep -E "tcc/(runmain\.o|libtcc1\.a|coderace_compat\.h)"
 
 ls -lh "$REPO_ROOT/app/src/main/jniLibs/arm64-v8a/libtcc.so" "$REPO_ROOT/app/src/main/assets/tcc_sysroot.zip"
