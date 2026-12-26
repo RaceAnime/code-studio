@@ -55,8 +55,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Cloud
@@ -67,8 +70,12 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -79,8 +86,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -106,6 +112,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
@@ -126,6 +133,7 @@ import com.codestudio.app.engine.MiniPythonRunner
 import com.codestudio.app.engine.OnlineCodeRunner
 import com.codestudio.app.engine.RunMode
 import com.codestudio.app.engine.SyntaxHighlighter
+import com.codestudio.app.engine.UpdateCheckResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -133,12 +141,13 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.LinkedBlockingQueue
 
 private val QUICK_SYMBOLS = listOf(
     "    " to "Tab",
     "{" to "{", "}" to "}", "(" to "(", ")" to ")", "[" to "[", "]" to "]",
     ";" to ";", ":" to ":", "=" to "=", "\"" to "\"", "'" to "'",
-    "#" to "#", "_" to "_", "->" to "->", "<<" to "<<", ">>" to ">>",
+    "#" to "#", "_" to "_", "&" to "&", "->" to "->", "<<" to "<<", ">>" to ">>",
     "&&" to "&&", "||" to "||", "!=" to "!=", "==" to "==", "<=" to "<=", ">=" to ">="
 )
 
@@ -204,7 +213,7 @@ class MainActivity : ComponentActivity() {
             }
 
             MaterialTheme(colorScheme = scheme) {
-                CodeStudioRoot(
+                CodeRaceRoot(
                     files = files,
                     darkMode = darkMode,
                     runMode = runMode,
@@ -257,12 +266,12 @@ private fun saveToDownloads(context: Context, name: String, content: String): Bo
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
             put(MediaStore.Downloads.MIME_TYPE, "text/plain")
-            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/CodeStudio")
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/CodeRace")
         }
         val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
         context.contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray(Charsets.UTF_8)) }
     } else {
-        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "CodeStudio").apply { mkdirs() }
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "CodeRace").apply { mkdirs() }
         File(dir, name).writeText(content, Charsets.UTF_8)
     }
     true
@@ -283,10 +292,20 @@ private fun shareCode(context: Context, name: String, content: String) {
     }
 }
 
+private fun openUrl(context: Context, url: String) {
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        })
+    }.onFailure {
+        Toast.makeText(context, "Could not open browser", Toast.LENGTH_SHORT).show()
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun CodeStudioRoot(
+private fun CodeRaceRoot(
     files: List<CodeFile>,
     darkMode: Boolean,
     runMode: RunMode,
@@ -321,17 +340,32 @@ private fun CodeStudioRoot(
     var editorValue by remember(activeFile?.id) { mutableStateOf(TextFieldValue(activeFile?.content.orEmpty())) }
     var activeLang by remember(activeFile?.id) { mutableStateOf(activeFile?.language ?: CodeLanguage.C) }
 
-    var stdinText by remember { mutableStateOf("") }
-    var bottomTab by remember { mutableIntStateOf(0) } // 0=Console, 1=Preview, 2=Input
+    // Unified interactive Terminal state (ONE single tab for output + live stdin!)
+    var terminalInput by remember { mutableStateOf("") }
+    var liveOutput by remember { mutableStateOf("") }
+    var waitingForInput by remember { mutableStateOf(false) }
+    val inputQueue = remember { LinkedBlockingQueue<String>() }
+    val cancelSignal = remember { "__CANCEL__" }
     var result by remember { mutableStateOf<CodeRunResult?>(null) }
     var running by remember { mutableStateOf(false) }
+    var showHtmlPreview by remember { mutableStateOf(false) }
     var htmlPreview by remember { mutableStateOf("") }
 
     var showFiles by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     var showNew by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("main.c") }
     var newLang by remember { mutableStateOf(CodeLanguage.C) }
     var jsWebView by remember { mutableStateOf<WebView?>(null) }
+
+    // Update checker state inside Settings
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var updateInfo by remember { mutableStateOf<UpdateCheckResult?>(null) }
+
+    val termScroll = rememberScrollState()
+    LaunchedEffect(liveOutput, result?.output, waitingForInput) {
+        termScroll.animateScrollTo(termScroll.maxValue)
+    }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -348,6 +382,23 @@ private fun CodeStudioRoot(
     fun persist() {
         activeFile?.let {
             onSaveFile(it.copy(language = activeLang, content = editorValue.text, updatedAt = System.currentTimeMillis()))
+        }
+    }
+
+    fun stopExecution() {
+        if (waitingForInput) {
+            inputQueue.offer(cancelSignal)
+        }
+        waitingForInput = false
+        running = false
+    }
+
+    fun submitTerminalInput() {
+        val text = terminalInput
+        if (waitingForInput) {
+            terminalInput = ""
+            waitingForInput = false
+            inputQueue.offer(text)
         }
     }
 
@@ -376,17 +427,23 @@ private fun CodeStudioRoot(
     }
 
     fun execute() {
+        if (running) stopExecution()
         persist()
         val code = editorValue.text
         val lang = activeLang
+        inputQueue.clear()
+        waitingForInput = false
+        liveOutput = ""
+        result = null
+
         if (lang == CodeLanguage.HTML) {
             htmlPreview = code
-            bottomTab = 1
+            showHtmlPreview = true
             result = CodeRunResult("Live HTML/CSS/JS preview updated.", "", 0L, "Local Preview", isInfo = true)
             return
         }
+        showHtmlPreview = false
         if (lang == CodeLanguage.JSON) {
-            bottomTab = 0
             result = LocalDbRunner.validateJson(code)
             return
         }
@@ -396,31 +453,68 @@ private fun CodeStudioRoot(
             RunMode.AUTO -> !lang.offlineCapable && lang.wandboxCompiler != null
         }
         running = true
-        bottomTab = 0
+        val preTypedStdin = terminalInput
         if (useOnline) {
             scope.launch {
-                val res = withContext(Dispatchers.IO) { OnlineCodeRunner.execute(lang, code, stdinText) }
+                val res = withContext(Dispatchers.IO) { OnlineCodeRunner.execute(lang, code, preTypedStdin) }
                 result = res
+                liveOutput = res.output
                 running = false
             }
         } else {
+            // In interactive Offline mode, clear the pre-typed box once consumed so user can type subsequent prompts cleanly!
+            val seedStdin = preTypedStdin
+            terminalInput = ""
             when (lang) {
                 CodeLanguage.JAVASCRIPT -> runJsOffline(code)
                 CodeLanguage.PYTHON -> scope.launch {
-                    result = withContext(Dispatchers.Default) { MiniPythonRunner.run(code, stdinText).copy(engineLabel = "Offline Python") }
+                    val res = withContext(Dispatchers.Default) {
+                        MiniPythonRunner.run(
+                            code = code,
+                            stdin = seedStdin,
+                            onOutput = { txt -> mainHandler.post { liveOutput = txt } },
+                            onWaitInput = {
+                                mainHandler.post { waitingForInput = true }
+                                val v = inputQueue.take()
+                                mainHandler.post { waitingForInput = false }
+                                if (v == cancelSignal) null else v
+                            }
+                        ).copy(engineLabel = "Offline Python")
+                    }
+                    result = res
+                    liveOutput = res.output
+                    waitingForInput = false
                     running = false
                 }
                 CodeLanguage.C, CodeLanguage.CPP, CodeLanguage.JAVA -> scope.launch {
-                    result = withContext(Dispatchers.Default) { MiniCLikeRunner.run(lang, code, stdinText) }
+                    val res = withContext(Dispatchers.Default) {
+                        MiniCLikeRunner.run(
+                            lang = lang,
+                            code = code,
+                            stdin = seedStdin,
+                            onOutput = { txt -> mainHandler.post { liveOutput = txt } },
+                            onWaitInput = {
+                                mainHandler.post { waitingForInput = true }
+                                val v = inputQueue.take()
+                                mainHandler.post { waitingForInput = false }
+                                if (v == cancelSignal) null else v
+                            }
+                        )
+                    }
+                    result = res
+                    liveOutput = res.output
+                    waitingForInput = false
                     running = false
                 }
                 CodeLanguage.SQL -> scope.launch {
-                    result = withContext(Dispatchers.Default) { LocalDbRunner.runSql(code) }
+                    val res = withContext(Dispatchers.Default) { LocalDbRunner.runSql(code) }
+                    result = res
+                    liveOutput = res.output
                     running = false
                 }
                 else -> {
                     running = false
-                    result = CodeRunResult("", "${lang.label} requires Online mode. Tap the mode pill at the top to switch to Online.", 0L, "Offline")
+                    result = CodeRunResult("", "${lang.label} requires Online mode. Open Settings or tap the Online pill.", 0L, "Offline")
                 }
             }
         }
@@ -441,6 +535,7 @@ private fun CodeStudioRoot(
 
     DisposableEffect(Unit) {
         onDispose {
+            stopExecution()
             persist()
             jsWebView?.destroy()
         }
@@ -460,6 +555,7 @@ private fun CodeStudioRoot(
                 }
                 addJavascriptInterface(JsConsoleBridge(mainHandler) { out, err, ms ->
                     running = false
+                    liveOutput = out
                     result = CodeRunResult(out, err, ms, "Offline JS (ES6+)")
                 }, "CsJs")
                 webViewClient = object : WebViewClient() {
@@ -491,22 +587,19 @@ private fun CodeStudioRoot(
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f).clickable { showFiles = true }) {
                     Text(
-                        activeFile?.name ?: "Code Studio",
+                        "Code Race",
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
                         color = ink,
+                        maxLines = 1
+                    )
+                    Text(
+                        "${activeFile?.name ?: "main.c"} · ${activeLang.label}",
+                        fontSize = 10.sp,
+                        color = muted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        "${activeLang.label} · Tap to switch files",
-                        fontSize = 10.sp,
-                        color = muted,
-                        maxLines = 1
-                    )
-                }
-                IconButton(onClick = onToggleDark) {
-                    Icon(if (darkMode) Icons.Rounded.LightMode else Icons.Rounded.DarkMode, "Theme", tint = ink, modifier = Modifier.size(20.dp))
                 }
                 IconButton(onClick = { showFiles = true }) {
                     Icon(Icons.Rounded.FolderOpen, "Files", tint = ink, modifier = Modifier.size(20.dp))
@@ -515,7 +608,7 @@ private fun CodeStudioRoot(
                     persist()
                     activeFile?.let {
                         val ok = saveToDownloads(context, it.name, editorValue.text)
-                        Toast.makeText(context, if (ok) "Saved to Downloads/CodeStudio" else "Save failed", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, if (ok) "Saved to Downloads/CodeRace" else "Save failed", Toast.LENGTH_SHORT).show()
                     }
                 }) {
                     Icon(Icons.Rounded.Download, "Save", tint = ink, modifier = Modifier.size(20.dp))
@@ -526,11 +619,14 @@ private fun CodeStudioRoot(
                 }) {
                     Icon(Icons.Rounded.Share, "Share", tint = ink, modifier = Modifier.size(20.dp))
                 }
+                IconButton(onClick = { showSettings = true }) {
+                    Icon(Icons.Rounded.Settings, "Settings", tint = ink, modifier = Modifier.size(20.dp))
+                }
             }
 
             Spacer(Modifier.height(6.dp))
 
-            // Mode switch + Run bar
+            // Runner mode pills + Run/Stop button
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 RunMode.entries.forEach { mode ->
                     val sel = runMode == mode
@@ -553,20 +649,31 @@ private fun CodeStudioRoot(
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(accent)
-                        .clickable(enabled = !running) { execute() }
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (running) {
-                            CircularProgressIndicator(strokeWidth = 2.dp, color = onAccent, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Running", color = onAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        } else {
+                if (running) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFFEF4444))
+                            .clickable { stopExecution() }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Stop, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text("Stop", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(accent)
+                            .clickable { execute() }
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.PlayArrow, null, tint = onAccent, modifier = Modifier.size(18.dp))
                             Text("Run", color = onAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
@@ -576,7 +683,7 @@ private fun CodeStudioRoot(
 
             Spacer(Modifier.height(8.dp))
 
-            // Languages + font size row
+            // Languages row
             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 CodeLanguage.entries.forEach { l ->
                     val sel = activeLang == l
@@ -587,7 +694,8 @@ private fun CodeStudioRoot(
                         border = BorderStroke(1.dp, if (sel) badgeColor else cardBorder),
                         modifier = Modifier.clip(RoundedCornerShape(50)).clickable {
                             activeLang = l
-                            if (l == CodeLanguage.HTML) htmlPreview = editorValue.text
+                            if (l == CodeLanguage.HTML) { htmlPreview = editorValue.text; showHtmlPreview = true }
+                            else showHtmlPreview = false
                         }
                     ) {
                         Text(
@@ -599,14 +707,6 @@ private fun CodeStudioRoot(
                         )
                     }
                 }
-                Surface(
-                    shape = RoundedCornerShape(50), color = cardBg, border = BorderStroke(1.dp, cardBorder),
-                    modifier = Modifier.clip(RoundedCornerShape(50)).clickable { onChangeFontSize(fontSizeSp - 1) }
-                ) { Text("A-", fontSize = 11.sp, color = ink, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) }
-                Surface(
-                    shape = RoundedCornerShape(50), color = cardBg, border = BorderStroke(1.dp, cardBorder),
-                    modifier = Modifier.clip(RoundedCornerShape(50)).clickable { onChangeFontSize(fontSizeSp + 1) }
-                ) { Text("A+", fontSize = 11.sp, color = ink, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) }
             }
 
             Spacer(Modifier.height(8.dp))
@@ -617,7 +717,7 @@ private fun CodeStudioRoot(
             val hScroll = rememberScrollState()
             Box(
                 modifier = Modifier
-                    .weight(0.58f)
+                    .weight(0.55f)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
                     .background(editorBg)
@@ -654,7 +754,7 @@ private fun CodeStudioRoot(
                             )
                         }
                     }
-                    // Symbol bar
+                    // Quick symbol bar
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -682,112 +782,284 @@ private fun CodeStudioRoot(
 
             Spacer(Modifier.height(8.dp))
 
-            // Bottom Console / Preview / Stdin panel
+            // SINGLE UNIFIED INTERACTIVE TERMINAL (output + live stdin in one clean tab!)
             Box(
                 modifier = Modifier
-                    .weight(0.42f)
+                    .weight(0.45f)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
                     .background(cardBg)
-                    .border(1.dp, cardBorder, RoundedCornerShape(18.dp))
+                    .border(if (waitingForInput) 2.dp else 1.dp, if (waitingForInput) accent else cardBorder, RoundedCornerShape(18.dp))
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    TabRow(selectedTabIndex = bottomTab, containerColor = Color.Transparent) {
-                        Tab(selected = bottomTab == 0, onClick = { bottomTab = 0 }, text = { Text("Console", fontSize = 12.sp) })
-                        Tab(selected = bottomTab == 1, onClick = {
-                            bottomTab = 1
-                            if (activeLang == CodeLanguage.HTML) htmlPreview = editorValue.text
-                        }, text = { Text("Preview", fontSize = 12.sp) })
-                        Tab(selected = bottomTab == 2, onClick = { bottomTab = 2 }, text = { Text("Input", fontSize = 12.sp) })
+                    // Header row inside Terminal
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth().background(gutterBg).padding(horizontal = 12.dp, vertical = 7.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Rounded.Terminal, null, tint = accent, modifier = Modifier.size(16.dp))
+                            Text(
+                                when {
+                                    waitingForInput -> "Waiting for input…"
+                                    running -> "Running…"
+                                    result != null -> buildString {
+                                        append(result!!.engineLabel.ifBlank { "Terminal" })
+                                        if (result!!.elapsedMs > 0) append(" · ${result!!.elapsedMs} ms")
+                                    }
+                                    else -> "Terminal"
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (waitingForInput) accent else muted
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (activeLang == CodeLanguage.HTML) {
+                                Text(
+                                    if (showHtmlPreview) "Code Log" else "Preview",
+                                    fontSize = 11.sp, fontWeight = FontWeight.Bold, color = accent,
+                                    modifier = Modifier.clickable { showHtmlPreview = !showHtmlPreview }
+                                )
+                            }
+                            if (liveOutput.isNotEmpty() || (result?.error.orEmpty().isNotEmpty())) {
+                                Icon(
+                                    Icons.Rounded.ContentCopy, "Copy", tint = accent,
+                                    modifier = Modifier.size(16.dp).clickable {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        val txt = listOf(liveOutput, result?.error.orEmpty()).filter { it.isNotBlank() }.joinToString("\n")
+                                        cm.setPrimaryClip(ClipData.newPlainText("Terminal", txt))
+                                        Toast.makeText(context, "Copied output", Toast.LENGTH_SHORT).show()
+                                    }
+                                )
+                                Text("Clear", fontSize = 11.sp, color = muted, modifier = Modifier.clickable {
+                                    liveOutput = ""; result = null; terminalInput = ""
+                                })
+                            }
+                        }
                     }
-                    when (bottomTab) {
-                        0 -> {
-                            val r = result
-                            Column(modifier = Modifier.fillMaxSize().padding(10.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                    Text(
-                                        if (r != null) buildString {
-                                            append(r.engineLabel.ifBlank { "Output" })
-                                            if (r.elapsedMs > 0) append(" · ${r.elapsedMs} ms")
-                                        } else "Output",
-                                        fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = muted
-                                    )
-                                    if (r != null && (r.output.isNotEmpty() || r.error.isNotEmpty())) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                            Icon(
-                                                Icons.Rounded.ContentCopy, "Copy", tint = accent,
-                                                modifier = Modifier.size(16.dp).clickable {
-                                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                                    cm.setPrimaryClip(ClipData.newPlainText("Output", listOf(r.output, r.error).filter { it.isNotBlank() }.joinToString("\n")))
-                                                    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
-                                                }
-                                            )
-                                            Text("Clear", fontSize = 11.sp, color = muted, modifier = Modifier.clickable { result = null })
-                                        }
+
+                    if (showHtmlPreview && activeLang == CodeLanguage.HTML) {
+                        AndroidView(
+                            factory = { ctx ->
+                                WebView(ctx).apply {
+                                    settings.apply {
+                                        javaScriptEnabled = true
+                                        blockNetworkLoads = true
+                                        allowFileAccess = false
+                                        allowContentAccess = false
+                                    }
+                                    webViewClient = object : WebViewClient() {
+                                        override fun shouldInterceptRequest(v: WebView?, r: WebResourceRequest?): WebResourceResponse? =
+                                            WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
                                     }
                                 }
-                                Spacer(Modifier.height(6.dp))
-                                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState())) {
-                                    if (r == null) {
-                                        Text(
-                                            "Auto runs C/C++/Java/Python/JS/HTML/SQL/JSON offline instantaneously, and Go/Rust/TS/Bash via Online Wandbox.\nSwitch to Online anytime for full GCC 13 / OpenJDK 21 / CPython 3.13!",
-                                            fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = muted
-                                        )
-                                    } else {
-                                        if (r.output.isNotEmpty()) {
-                                            Text(r.output, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = if (r.isInfo) muted else ink)
-                                        }
-                                        if (r.error.isNotEmpty()) {
-                                            Spacer(Modifier.height(4.dp))
-                                            Text(r.error, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Color(0xFFEF4444))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        1 -> {
-                            if (activeLang != CodeLanguage.HTML && htmlPreview.isBlank()) {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Text("Open or switch to HTML for live preview.", fontSize = 12.sp, color = muted)
-                                }
+                            },
+                            update = { it.loadDataWithBaseURL("about:blank", htmlPreview.ifBlank { editorValue.text }, "text/html", "UTF-8", null) },
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        )
+                    } else {
+                        // Scrollable live terminal output
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .verticalScroll(termScroll)
+                        ) {
+                            val errText = result?.error.orEmpty()
+                            if (liveOutput.isEmpty() && errText.isEmpty() && !running) {
+                                Text(
+                                    "Tap ▶ Run to execute your program.\nOffline mode asks for scanf / cin / Scanner / input() values right below.\nOnline mode uses any inputs typed below before running.",
+                                    fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = muted
+                                )
                             } else {
-                                AndroidView(
-                                    factory = { ctx ->
-                                        WebView(ctx).apply {
-                                            settings.apply {
-                                                javaScriptEnabled = true
-                                                blockNetworkLoads = true
-                                                allowFileAccess = false
-                                                allowContentAccess = false
-                                            }
-                                            webViewClient = object : WebViewClient() {
-                                                override fun shouldInterceptRequest(v: WebView?, r: WebResourceRequest?): WebResourceResponse? =
-                                                    WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
-                                            }
-                                        }
-                                    },
-                                    update = { it.loadDataWithBaseURL("about:blank", htmlPreview.ifBlank { editorValue.text }, "text/html", "UTF-8", null) },
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                                if (liveOutput.isNotEmpty()) {
+                                    Text(liveOutput, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = if (result?.isInfo == true) muted else ink)
+                                }
+                                if (errText.isNotEmpty()) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(errText, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Color(0xFFEF4444))
+                                }
                             }
                         }
-                        2 -> {
-                            Column(modifier = Modifier.fillMaxSize().padding(10.dp)) {
-                                Text("Standard Input (stdin for scanf / cin / Scanner / input())", fontSize = 11.sp, color = muted)
-                                Spacer(Modifier.height(6.dp))
-                                OutlinedTextField(
-                                    value = stdinText,
-                                    onValueChange = { stdinText = it },
-                                    placeholder = { Text("Enter input values (space or newline separated)…", fontSize = 12.sp) },
-                                    textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
-                                    modifier = Modifier.fillMaxSize()
+
+                        // Integrated single stdin input bar right inside Terminal!
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(if (waitingForInput) accent.copy(alpha = 0.14f) else gutterBg)
+                                .border(0.5.dp, if (waitingForInput) accent else cardBorder)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text("> ", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = accent, fontSize = 14.sp)
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (terminalInput.isEmpty()) {
+                                    Text(
+                                        if (waitingForInput) "Type input & press Send…" else "Optional stdin (space/newline separated)…",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp,
+                                        color = if (waitingForInput) accent.copy(alpha = 0.85f) else muted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                BasicTextField(
+                                    value = terminalInput,
+                                    onValueChange = { terminalInput = it },
+                                    singleLine = !waitingForInput && runMode == RunMode.ONLINE,
+                                    maxLines = 3,
+                                    textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = ink),
+                                    cursorBrush = SolidColor(accent),
+                                    keyboardOptions = KeyboardOptions(imeAction = if (waitingForInput) ImeAction.Send else ImeAction.Default),
+                                    keyboardActions = KeyboardActions(onSend = { submitTerminalInput() }),
+                                    modifier = Modifier.fillMaxWidth()
                                 )
+                            }
+                            if (waitingForInput) {
+                                Spacer(Modifier.width(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(accent)
+                                        .clickable { submitTerminalInput() }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.Send, "Send input", tint = onAccent, modifier = Modifier.size(16.dp))
+                                }
                             }
                         }
                     }
                 }
             }
             Spacer(Modifier.height(10.dp))
+        }
+    }
+
+    // Settings Bottom Sheet (Theme, Engine, Font, GitHub, Check for Updates, Credit!)
+    if (showSettings) {
+        ModalBottomSheet(onDismissRequest = { showSettings = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Code Race Settings", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("Version ${BuildConfig.VERSION_NAME}", fontSize = 12.sp, color = muted)
+
+                // Dark Mode
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Icon(if (darkMode) Icons.Rounded.DarkMode else Icons.Rounded.LightMode, null, tint = accent)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Dark Mode", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Text("Obsidian-cyan glass IDE theme", fontSize = 11.sp, color = muted)
+                    }
+                    Switch(checked = darkMode, onCheckedChange = { onToggleDark() })
+                }
+
+                // Font Size
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                    Text("Editor Font Size", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { onChangeFontSize(fontSizeSp - 1) }) { Text("A-", fontWeight = FontWeight.Bold) }
+                        Text("${fontSizeSp} sp", fontWeight = FontWeight.Bold, color = accent)
+                        TextButton(onClick = { onChangeFontSize(fontSizeSp + 1) }) { Text("A+", fontWeight = FontWeight.Bold) }
+                    }
+                }
+
+                // GitHub & Check for Updates
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = accent.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, cardBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().clickable { openUrl(context, OnlineCodeRunner.GITHUB_REPO_URL) }
+                        ) {
+                            Icon(Icons.Rounded.OpenInBrowser, null, tint = accent)
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Open GitHub Repository", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                Text("github.com/RaceAnime/code-studio", fontSize = 11.sp, color = muted)
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().clickable(enabled = !checkingUpdate) {
+                                checkingUpdate = true
+                                updateInfo = null
+                                scope.launch {
+                                    val res = withContext(Dispatchers.IO) {
+                                        OnlineCodeRunner.checkForUpdates(BuildConfig.VERSION_NAME)
+                                    }
+                                    updateInfo = res
+                                    checkingUpdate = false
+                                }
+                            }
+                        ) {
+                            if (checkingUpdate) {
+                                CircularProgressIndicator(strokeWidth = 2.dp, color = accent, modifier = Modifier.size(20.dp))
+                            } else {
+                                Icon(Icons.Rounded.SystemUpdate, null, tint = accent)
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Check for Updates", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                val statusMsg = when {
+                                    checkingUpdate -> "Checking GitHub Releases…"
+                                    updateInfo == null -> "Tap to check latest version on GitHub"
+                                    updateInfo!!.error.isNotEmpty() -> updateInfo!!.error
+                                    updateInfo!!.hasUpdate -> "New version ${updateInfo!!.latestTag} available!"
+                                    else -> "You're on the latest version (${updateInfo!!.latestTag.ifBlank { "v${BuildConfig.VERSION_NAME}" }})"
+                                }
+                                Text(statusMsg, fontSize = 11.sp, color = if (updateInfo?.hasUpdate == true) Color(0xFF10B981) else muted)
+                            }
+                        }
+
+                        if (updateInfo?.hasUpdate == true) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(accent)
+                                    .clickable { openUrl(context, updateInfo!!.releaseUrl) }
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("Download ${updateInfo!!.latestTag} on GitHub", color = onAccent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
+                        }
+                    }
+                }
+
+                // Credit Card
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = accent.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(14.dp).fillMaxWidth()) {
+                        Text(
+                            "Made with \uD83D\uDC95 by Great Love Sovereign",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = ink,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
         }
     }
 

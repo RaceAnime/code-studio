@@ -1,4 +1,4 @@
-name: Build & Release Code Studio
+name: Build & Release Code Race
 
 on:
   push:
@@ -64,4 +64,4 @@ jobs:
         with:
           files: dist/*
           generate_release_notes: true
-          name: "Code Studio ${{ github.ref_name }}"
+          name: "Code Race ${{ github.ref_name }}"

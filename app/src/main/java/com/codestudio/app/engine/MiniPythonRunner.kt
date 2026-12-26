@@ -34,18 +34,31 @@ object MiniPythonRunner {
 
     private data class Line(val indent: Int, val text: String, val lineNo: Int)
 
-    fun run(code: String, stdin: String = ""): CodeRunResult {
+    fun run(
+        code: String,
+        stdin: String = "",
+        onOutput: ((String) -> Unit)? = null,
+        onWaitInput: (() -> String?)? = null
+    ): CodeRunResult {
         val startMs = System.currentTimeMillis()
-        val deadlineMs = startMs + 4500L
+        var waitTotalMs = 0L
+        val maxExecMs = 5000L
         var steps = 0
-        val maxSteps = 220_000
+        val maxSteps = 260_000
 
         val stdout = StringBuilder()
-        val stdinLines = if (stdin.isEmpty()) emptyList() else stdin.lines()
-        var stdinIdx = 0
+        val stdinLines = ArrayDeque<String>()
+        if (stdin.isNotEmpty()) stdin.lines().forEach { stdinLines.addLast(it) }
+
+        fun emit(chunk: String) {
+            if (chunk.isEmpty()) return
+            stdout.append(chunk)
+            onOutput?.invoke(stdout.toString())
+        }
 
         fun tick(lineNo: Int) {
-            if (++steps > maxSteps || System.currentTimeMillis() > deadlineMs) {
+            val activeMs = (System.currentTimeMillis() - startMs) - waitTotalMs
+            if (++steps > maxSteps || activeMs > maxExecMs) {
                 error("Execution limit reached (possible infinite loop) near line $lineNo")
             }
         }
@@ -314,8 +327,18 @@ object MiniPythonRunner {
                         callBuiltinOrUser(
                             fnName, posArgs, kwArgs, env, globals, stdout,
                             readInput = { prompt ->
-                                if (prompt.isNotEmpty()) stdout.append(prompt)
-                                if (stdinIdx < stdinLines.size) stdinLines[stdinIdx++] else ""
+                                if (prompt.isNotEmpty()) emit(prompt)
+                                if (stdinLines.isNotEmpty()) {
+                                    stdinLines.removeFirst()
+                                } else if (onWaitInput != null) {
+                                    onOutput?.invoke(stdout.toString())
+                                    val tWait = System.currentTimeMillis()
+                                    val entered = onWaitInput()
+                                    waitTotalMs += (System.currentTimeMillis() - tWait)
+                                    if (entered == null) error("Execution cancelled while waiting for input")
+                                    emit("$entered\n")
+                                    entered
+                                } else ""
                             },
                             pyStr = ::pyStr,
                             pyBool = ::pyBool,
@@ -512,11 +535,11 @@ object MiniPythonRunner {
                 }
             }
             executeBlock(lines, globals)
-            CodeRunResult(stdout.toString().trimEnd(), "", System.currentTimeMillis() - startMs)
+            CodeRunResult(stdout.toString().trimEnd(), "", (System.currentTimeMillis() - startMs - waitTotalMs).coerceAtLeast(0L))
         } catch (e: ReturnSig) {
-            CodeRunResult(stdout.toString().trimEnd(), "", System.currentTimeMillis() - startMs)
+            CodeRunResult(stdout.toString().trimEnd(), "", (System.currentTimeMillis() - startMs - waitTotalMs).coerceAtLeast(0L))
         } catch (e: Exception) {
-            CodeRunResult(stdout.toString().trimEnd(), e.localizedMessage ?: "Runtime error", System.currentTimeMillis() - startMs)
+            CodeRunResult(stdout.toString().trimEnd(), e.localizedMessage ?: "Runtime error", (System.currentTimeMillis() - startMs - waitTotalMs).coerceAtLeast(0L))
         }
     }
 

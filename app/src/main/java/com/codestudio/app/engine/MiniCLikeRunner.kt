@@ -30,17 +30,31 @@ object MiniCLikeRunner {
         val body: String
     )
 
-    fun run(lang: CodeLanguage, code: String, stdin: String = ""): CodeRunResult {
+    fun run(
+        lang: CodeLanguage,
+        code: String,
+        stdin: String = "",
+        onOutput: ((String) -> Unit)? = null,
+        onWaitInput: (() -> String?)? = null
+    ): CodeRunResult {
         val startMs = System.currentTimeMillis()
-        val deadlineMs = startMs + 4500L
+        var waitTotalMs = 0L
+        val maxExecMs = 5000L
         var steps = 0
-        val maxSteps = 220_000
+        val maxSteps = 260_000
         val stdout = StringBuilder()
-        val tokens = stdin.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-        var tokIdx = 0
+        val tokenQueue = ArrayDeque<String>()
+        stdin.trim().split(Regex("[\\s,]+")).filter { it.isNotEmpty() }.forEach { tokenQueue.addLast(it) }
+
+        fun emit(chunk: String) {
+            if (chunk.isEmpty()) return
+            stdout.append(chunk)
+            onOutput?.invoke(stdout.toString())
+        }
 
         fun tick() {
-            if (++steps > maxSteps || System.currentTimeMillis() > deadlineMs) {
+            val activeMs = (System.currentTimeMillis() - startMs) - waitTotalMs
+            if (++steps > maxSteps || activeMs > maxExecMs) {
                 error("Execution limit reached (possible infinite loop)")
             }
         }
@@ -68,7 +82,30 @@ object MiniCLikeRunner {
 
         var execStmtRef: (String, MutableMap<String, Any?>) -> Unit = { _, _ -> }
 
-        fun readNextToken(): String = if (tokIdx < tokens.size) tokens[tokIdx++] else "0"
+        fun readNextToken(asLine: Boolean = false): String {
+            if (tokenQueue.isNotEmpty()) {
+                return if (asLine) {
+                    val line = tokenQueue.joinToString(" ")
+                    tokenQueue.clear()
+                    line
+                } else tokenQueue.removeFirst()
+            }
+            if (onWaitInput != null) {
+                onOutput?.invoke(stdout.toString())
+                val tWait = System.currentTimeMillis()
+                val entered = onWaitInput()
+                waitTotalMs += (System.currentTimeMillis() - tWait)
+                if (entered == null) error("Execution cancelled while waiting for input")
+                // Echo user input just like a real terminal!
+                emit("$entered\n")
+                if (asLine) return entered
+                val parts = entered.trim().split(Regex("[\\s,]+")).filter { it.isNotEmpty() }
+                if (parts.isEmpty()) return ""
+                parts.forEach { tokenQueue.addLast(it) }
+                return tokenQueue.removeFirst()
+            }
+            error("Missing input — enter all required values in the Terminal input bar or wait for the prompt")
+        }
 
         fun evalExpr(raw: String, env: MutableMap<String, Any?>): Any? {
             tick()
@@ -236,14 +273,22 @@ object MiniCLikeRunner {
                     val argStr = s.substring(paren + 1, s.lastIndex).trim()
                     val rawArgs = if (argStr.isEmpty()) emptyList() else splitComma(argStr)
 
-                    // Special C scanf("%d %d", &a, &b)
+                    // Special C scanf("%d %d", &a, &b) with format-aware parsing & array targets!
                     if (fnName == "scanf" && rawArgs.isNotEmpty()) {
+                        val fmt = evalExpr(rawArgs[0], env)?.toString().orEmpty()
+                        val specs = Regex("%[-+0# .0-9lL]*([diufgscxX])").findAll(fmt).map { it.groupValues[1] }.toList()
                         var count = 0L
-                        rawArgs.drop(1).forEach { target ->
-                            val vName = target.trim().removePrefix("&")
-                            val tok = readNextToken()
-                            val parsed: Any = tok.toLongOrNull() ?: tok.toDoubleOrNull() ?: tok
-                            setVar(vName, parsed, env, globals)
+                        rawArgs.drop(1).forEachIndexed { idx, target ->
+                            val cleanTarget = target.trim().removePrefix("&").trim()
+                            val spec = specs.getOrNull(idx) ?: "s"
+                            val tok = readNextToken(asLine = false)
+                            val parsed: Any = when (spec) {
+                                "d", "i", "u", "x", "X" -> tok.trim().toLongOrNull() ?: tok.trim().toDoubleOrNull()?.toLong() ?: 0L
+                                "f", "g" -> tok.trim().toDoubleOrNull() ?: 0.0
+                                "c" -> tok.firstOrNull()?.code?.toLong() ?: 0L
+                                else -> tok.toLongOrNull() ?: tok.toDoubleOrNull() ?: tok
+                            }
+                            assignVar(cleanTarget, parsed, env, globals, ::evalExpr)
                             count++
                         }
                         return count
@@ -252,20 +297,24 @@ object MiniCLikeRunner {
                     val args = rawArgs.map { evalExpr(it, env) }
                     when (fnName) {
                         "printf", "System.out.printf" -> {
-                            stdout.append(formatPrintf(args.firstOrNull()?.toString().orEmpty(), args.drop(1)))
+                            emit(formatPrintf(args.firstOrNull()?.toString().orEmpty(), args.drop(1)))
                             return 0L
                         }
                         "puts", "System.out.println" -> {
-                            stdout.append(if (args.isEmpty()) "" else fmtVal(args[0])).append("\n")
+                            emit((if (args.isEmpty()) "" else fmtVal(args[0])) + "\n")
                             return 0L
                         }
                         "System.out.print" -> {
-                            stdout.append(args.joinToString("") { fmtVal(it) })
+                            emit(args.joinToString("") { fmtVal(it) })
                             return 0L
                         }
                         "putchar" -> {
                             val ch = args.firstOrNull()?.let { (asLong(it).toInt()).toChar() } ?: ' '
-                            stdout.append(ch); return ch.code.toLong()
+                            emit(ch.toString()); return ch.code.toLong()
+                        }
+                        "getchar" -> {
+                            val tok = readNextToken(asLine = false)
+                            return tok.firstOrNull()?.code?.toLong() ?: 0L
                         }
                         "sqrt", "Math.sqrt" -> return sqrt(asDouble(args[0]))
                         "pow", "Math.pow" -> return asDouble(args[0]).pow(asDouble(args[1]))
@@ -294,8 +343,11 @@ object MiniCLikeRunner {
                     if (fnName.endsWith(".nextDouble")) {
                         return readNextToken().toDoubleOrNull() ?: 0.0
                     }
-                    if (fnName.endsWith(".next") || fnName.endsWith(".nextLine")) {
-                        return readNextToken()
+                    if (fnName.endsWith(".next")) {
+                        return readNextToken(asLine = false)
+                    }
+                    if (fnName.endsWith(".nextLine")) {
+                        return readNextToken(asLine = true)
                     }
 
                     val targetFn = funcs[fnName] ?: funcs[fnName.substringAfterLast('.')]
@@ -395,18 +447,22 @@ object MiniCLikeRunner {
                     }
                     s.startsWith("cout") -> {
                         val clean = s.removeSuffix(";").trim()
-                        splitStream(clean.removePrefix("cout"), "<<").forEach { part ->
-                            val t = part.trim()
-                            if (t.isNotEmpty()) stdout.append(fmtVal(evalExpr(t, env)))
+                        val chunk = buildString {
+                            splitStream(clean.removePrefix("cout"), "<<").forEach { part ->
+                                val t = part.trim()
+                                if (t.isNotEmpty()) append(fmtVal(evalExpr(t, env)))
+                            }
                         }
+                        emit(chunk)
                     }
                     s.startsWith("cin") -> {
                         val clean = s.removeSuffix(";").trim()
                         splitStream(clean.removePrefix("cin"), ">>").forEach { part ->
-                            val vName = part.trim()
-                            if (vName.isNotEmpty()) {
-                                val tok = readNextToken()
-                                setVar(vName, tok.toLongOrNull() ?: tok.toDoubleOrNull() ?: tok, env, globals)
+                            val target = part.trim()
+                            if (target.isNotEmpty()) {
+                                val tok = readNextToken(asLine = false)
+                                val parsed: Any = tok.toLongOrNull() ?: tok.toDoubleOrNull() ?: tok
+                                assignVar(target, parsed, env, globals, ::evalExpr)
                             }
                         }
                     }
@@ -446,14 +502,14 @@ object MiniCLikeRunner {
         return try {
             execStmtRef = ::execStmt
             execStmt(mainFunc.body, mutableMapOf())
-            CodeRunResult(stdout.toString().trimEnd().ifEmpty { "(Program finished with no output)" }, "", System.currentTimeMillis() - startMs, label)
+            CodeRunResult(stdout.toString().trimEnd().ifEmpty { "(Program finished with no output)" }, "", (System.currentTimeMillis() - startMs - waitTotalMs).coerceAtLeast(0L), label)
         } catch (r: ReturnSig) {
-            CodeRunResult(stdout.toString().trimEnd().ifEmpty { "(Program finished · return ${r.value ?: 0})" }, "", System.currentTimeMillis() - startMs, label)
+            CodeRunResult(stdout.toString().trimEnd().ifEmpty { "(Program finished · return ${r.value ?: 0})" }, "", (System.currentTimeMillis() - startMs - waitTotalMs).coerceAtLeast(0L), label)
         } catch (e: Exception) {
             CodeRunResult(
                 stdout.toString().trimEnd(),
                 (e.localizedMessage ?: "Runtime error") + "\nTip: Switch to Online mode for full GCC/OpenJDK support.",
-                System.currentTimeMillis() - startMs,
+                (System.currentTimeMillis() - startMs - waitTotalMs).coerceAtLeast(0L),
                 label
             )
         }

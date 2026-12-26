@@ -92,7 +92,7 @@ print("sqrt(144) =", math.sqrt(144))
         id = "javascript", label = "JS", ext = "js", accentHex = "#FBBF24",
         offlineCapable = true, wandboxCompiler = "nodejs-20.17.0", wandboxFallback = "nodejs-18.20.4",
         template = """const greet = (name) => `Hello, ${'$'}{name}!`;
-console.log(greet("Code Studio"));
+console.log(greet("Code Race"));
 
 const sq = [1, 2, 3, 4, 5].map(x => x * x);
 console.log("Squares:", sq);
@@ -179,7 +179,7 @@ done
         id = "json", label = "JSON", ext = "json", accentHex = "#A78BFA",
         offlineCapable = true, wandboxCompiler = null, wandboxFallback = null,
         template = """{
-  "app": "Code Studio",
+  "app": "Code Race",
   "modes": ["Offline Interpreter", "Online Wandbox Compiler"],
   "languages": 12
 }

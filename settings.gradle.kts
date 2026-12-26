@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "CodeStudio"
+rootProject.name = "CodeRace"
 include(":app")

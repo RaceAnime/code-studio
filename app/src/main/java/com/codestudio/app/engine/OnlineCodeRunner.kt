@@ -6,13 +6,22 @@ import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 
+data class UpdateCheckResult(
+    val latestTag: String,
+    val releaseUrl: String,
+    val hasUpdate: Boolean,
+    val notes: String = "",
+    val error: String = ""
+)
+
 /**
- * Online Multi-Language Compiler Client powered by Wandbox (zero API key needed).
- * Supports real GCC 13 (C & C++), OpenJDK 21, CPython 3.13, Node 20, TypeScript,
- * Go, Rust, SQLite 3.46, and Bash with full stdin and compiler error diagnostics.
+ * Online Multi-Language Compiler Client powered by Wandbox (zero API key needed)
+ * + GitHub Releases update checker for Code Race.
  */
 object OnlineCodeRunner {
     private const val ENDPOINT = "https://wandbox.org/api/compile.json"
+    const val GITHUB_REPO_URL = "https://github.com/RaceAnime/code-studio"
+    private const val RELEASES_API = "https://api.github.com/repos/RaceAnime/code-studio/releases/latest"
 
     fun execute(language: CodeLanguage, code: String, stdin: String = ""): CodeRunResult {
         val primary = language.wandboxCompiler
@@ -43,7 +52,7 @@ object OnlineCodeRunner {
                 readTimeout = 20000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                setRequestProperty("User-Agent", "CodeStudioAndroid/1.0")
+                setRequestProperty("User-Agent", "CodeRaceAndroid/2.0")
             }
             conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
 
@@ -89,5 +98,46 @@ object OnlineCodeRunner {
         } finally {
             conn?.disconnect()
         }
+    }
+
+    fun checkForUpdates(currentVersion: String): UpdateCheckResult {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(RELEASES_API).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8000
+                readTimeout = 10000
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "CodeRaceAndroid/2.0")
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { r -> r.readText() } }.orEmpty()
+            if (code !in 200..299) {
+                return UpdateCheckResult("", "$GITHUB_REPO_URL/releases", false, error = "GitHub returned HTTP $code")
+            }
+            val json = JSONObject(body)
+            val tag = json.optString("tag_name", "").trim()
+            val url = json.optString("html_url", "$GITHUB_REPO_URL/releases")
+            val notes = json.optString("body", "").take(300)
+            val hasNewer = isNewerVersion(tag, currentVersion)
+            UpdateCheckResult(tag, url, hasNewer, notes)
+        } catch (e: Exception) {
+            UpdateCheckResult("", "$GITHUB_REPO_URL/releases", false, error = e.localizedMessage ?: "Could not reach GitHub")
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun isNewerVersion(remoteTag: String, localVer: String): Boolean {
+        val r = remoteTag.trimStart('v', 'V').split('.').map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
+        val l = localVer.trimStart('v', 'V').split('.').map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
+        val n = maxOf(r.size, l.size)
+        for (i in 0 until n) {
+            val rv = r.getOrElse(i) { 0 }
+            val lv = l.getOrElse(i) { 0 }
+            if (rv != lv) return rv > lv
+        }
+        return false
     }
 }
