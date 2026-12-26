@@ -110,9 +110,9 @@ dst = r"$STAGE/include"
 
 SKIP_TOP_DIRS = {
     "c++", "vulkan", "vk_video", "GLES", "GLES2", "GLES3", "EGL", "KHR",
-    "SLES", "OMXAL", "aaudio", "amidi", "android", "camera", "drm",
+    "SLES", "OMXAL", "aaudio", "amidi", "camera", "drm",
     "jnigraphics", "media", "neuralnetworks", "native_window", "hwc",
-    "sync", "sound", "video", "xen", "rdma", "drm", "mtd", "scsi",
+    "sync", "sound", "video", "xen", "rdma", "mtd", "scsi",
     "i686-linux-android", "x86_64-linux-android", "arm-linux-androideabi",
     "riscv64-linux-android"
 }
