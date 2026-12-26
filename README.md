@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/sovereign-symbol.png" width="88" alt="Great Love Sovereign" />
+  <img src="assets/app-icon.png" width="96" alt="Code Race icon" />
 </p>
 
 <h1 align="center">Code Race</h1>
