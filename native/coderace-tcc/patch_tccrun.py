@@ -43,17 +43,9 @@ if tccelf_path:
     with open(tccelf_path, "r", encoding="utf-8") as f:
         esrc = f.read()
 
-    # 1. Include dlfcn.h on Android for direct libc/libm/libdl symbol lookup
-    inc_anchor = '#include "tcc.h"'
-    if inc_anchor in esrc and "<dlfcn.h>" not in esrc:
-        esrc = esrc.replace(
-            inc_anchor,
-            '#include "tcc.h"\n#if defined(__ANDROID__)\n#include <dlfcn.h>\n#endif',
-            1,
-        )
-
-    # 2. On Android TCC_OUTPUT_MEMORY (-run), resolve directly via dlopen("libc.so"/"libm.so"/"libdl.so")
+    # 1. On Android TCC_OUTPUT_MEMORY (-run), resolve directly via dlopen("libc.so"/"libm.so"/"libdl.so")
     #    because Android's linker namespace can return NULL for RTLD_DEFAULT.
+    #    (tcc.h already includes <dlfcn.h> when CONFIG_TCC_STATIC is undefined.)
     old_dlsym = (
         "                if (!s1->nostdlib)\n"
         "                    addr = dlsym(RTLD_DEFAULT, name_ud);"

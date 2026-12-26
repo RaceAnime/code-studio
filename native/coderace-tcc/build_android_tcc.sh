@@ -47,10 +47,10 @@ make clean || true
 cp "$BUILD_TMP/tccdefs_.h" tccdefs_.h
 
 echo "=== 4. Building arm64-v8a libtcc.a + libtcc.so (Android API 26, 16KB page aligned) ==="
-TCC_CFLAGS="-O2 -fPIE -fPIC -D__ANDROID__ -DCONFIG_RUNMEM_RO=1 -DCONFIG_TCC_STATIC=0 -DTCC_TARGET_ARM64 -DCONFIG_TCC_BCHECK=0 -DCONFIG_TCC_BACKTRACE=0 -DCONFIG_TCCDIR=\"/data/local/tmp/tcc\" -Wno-unused-result -Wno-pointer-sign"
+TCC_CFLAGS="-O2 -fPIE -fPIC -D__ANDROID__ -DCONFIG_RUNMEM_RO=1 -DTCC_TARGET_ARM64 -DCONFIG_TCCDIR=\"/data/local/tmp/tcc\" -Wno-unused-result -Wno-pointer-sign"
 TCC_LDFLAGS="-fPIE -pie -Wl,-z,max-page-size=16384 -Wl,--no-as-needed -ldl -lm -lc"
 
-# Generate config.h for arm64 target
+# Generate config.h for arm64 target (NOTE: do NOT define CONFIG_TCC_STATIC/BCHECK/BACKTRACE — TinyCC checks #ifdef!)
 cat > config.h <<'EOF'
 #define TCC_VERSION "0.9.28rc"
 #define GCC_MAJOR 0
@@ -61,8 +61,6 @@ cat > config.h <<'EOF'
 #define CONFIG_TCC_LIBPATHS "{B}"
 #define CONFIG_TCC_ELFINTERP "/system/bin/linker64"
 #define CONFIG_RUNMEM_RO 1
-#define CONFIG_TCC_BCHECK 0
-#define CONFIG_TCC_BACKTRACE 0
 EOF
 
 # Compile libtcc core (native ARM64 target)
