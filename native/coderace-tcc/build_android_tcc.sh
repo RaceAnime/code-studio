@@ -47,8 +47,8 @@ make clean || true
 cp "$BUILD_TMP/tccdefs_.h" tccdefs_.h
 
 echo "=== 4. Building arm64-v8a libtcc.a + libtcc.so (Android API 26, 16KB page aligned) ==="
-TCC_CFLAGS="-O2 -fPIE -fPIC -D__ANDROID__ -D__ANDROID_API__=26 -DCONFIG_RUNMEM_RO=1 -DCONFIG_TCC_STATIC=0 -DTCC_TARGET_ARM64 -DCONFIG_TCC_BCHECK=0 -DCONFIG_TCC_BACKTRACE=0 -DCONFIG_TCCDIR=\"/data/local/tmp/tcc\" -Wno-unused-result -Wno-pointer-sign"
-TCC_LDFLAGS="-fPIE -pie -Wl,-z,max-page-size=16384 -Wl,--no-as-needed -ldl -lm -lc -lpthread"
+TCC_CFLAGS="-O2 -fPIE -fPIC -D__ANDROID__ -DCONFIG_RUNMEM_RO=1 -DCONFIG_TCC_STATIC=0 -DTCC_TARGET_ARM64 -DCONFIG_TCC_BCHECK=0 -DCONFIG_TCC_BACKTRACE=0 -DCONFIG_TCCDIR=\"/data/local/tmp/tcc\" -Wno-unused-result -Wno-pointer-sign"
+TCC_LDFLAGS="-fPIE -pie -Wl,-z,max-page-size=16384 -Wl,--no-as-needed -ldl -lm -lc"
 
 # Generate config.h for arm64 target
 cat > config.h <<'EOF'
