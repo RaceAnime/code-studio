@@ -30,15 +30,15 @@
 3. *(Optional)* Verify integrity against **`SHA256SUMS`** attached to the release.
 
 ### Windows PC (`AMD64 / x64`, Windows 10/11) — **Zero Setup!**
-1. Open the [**Windows Desktop Release (`v4.0.1-desktop`)**](https://github.com/RaceAnime/day-coder/releases/tag/v4.0.1-desktop).
+1. Open the [**Windows Desktop Release (`v4.1.0-desktop`)**](https://github.com/RaceAnime/day-coder/releases/tag/v4.1.0-desktop).
 2. Download either:
    - **`DayCoder-x64.msi`** — full Windows Installer (adds Start Menu &amp; Desktop shortcuts + clean uninstall).
    - **`DayCoder-Desktop-x64.zip`** — portable build (extract anywhere and run `DayCoder.exe`).
 3. **Nothing to install or add to PATH** — ships with:
    - **Smart Code Editor (`CodeMirror 5`)** with syntax highlighting, auto-indent, `{|}` block expansion, bracket matching &amp; auto-closing, Find/Replace, comment toggle, multi-tabs, and file explorer.
    - **Unified Interactive Terminal (`xterm.js 5.5`)** — output and live `stdin` typing happen in **one single terminal panel** (no separate input bar!).
-   - **Bundled 100% Offline Runtimes:** **C (`TinyCC 0.9.27 win64`)**, **Python 3.12 (`embed amd64`)**, **JavaScript (`Node.js` built-in)**, **SQL (`SQLite 3 win64`)**, **Live HTML/CSS/JS Preview**, and **JSON Validator**.
-   - **Online Compiler Fallback (Wandbox HTTPS):** **C++**, **Java**, **Go**, **Rust**, **TypeScript**, and **Bash** work immediately out of the box (or locally if installed).
+   - **Bundled 100% Offline Runtimes:** **Full C &amp; C++ (`w64devkit` GCC/G++ C17/C++20 STL + `-static`)**, **Python 3.12 (`embed amd64`)**, **JavaScript (`Node.js` built-in)**, **SQL (`SQLite 3 win64`)**, **Live HTML/CSS/JS Preview**, and **JSON Validator**.
+   - **Online Compiler Fallback (Wandbox HTTPS):** **Java**, **Go**, **Rust**, **TypeScript**, and **Bash** work immediately out of the box (or locally if installed).
 
 ---
 

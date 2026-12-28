@@ -1,8 +1,8 @@
 {
   "name": "day-coder-desktop",
   "productName": "Day Coder",
-  "version": "4.0.1",
-  "description": "Independent dual-mode desktop IDE with bundled offline C (TinyCC), Python 3.12, Node.js, SQLite3, live HTML preview, CodeMirror editor, and unified interactive terminal.",
+  "version": "4.1.0",
+  "description": "Independent dual-mode desktop IDE with bundled offline full GCC/G++ (w64devkit MinGW-w64), Python 3.12, Node.js, SQLite3, live HTML preview, CodeMirror editor, and unified interactive terminal.",
   "main": "main.js",
   "author": "RaceAnime",
   "license": "MIT"

@@ -244,7 +244,7 @@
       term.open(host);
       if (fitAddon) fitAddon.fit();
 
-      termWrite('\x1b[38;2;34;211;238mDay Coder Unified Terminal\x1b[0m — C (TinyCC), Python 3.12, Node.js, SQLite3 bundled offline.\r\n');
+      termWrite('\x1b[38;2;34;211;238mDay Coder Unified Terminal\x1b[0m — Full GCC/G++ (C17/C++20), Python 3.12, Node.js, SQLite3 bundled offline.\r\n');
       termWrite('\x1b[38;2;126;160;174mPress F5 or ▶ Run. Output & live stdin happen right here in one terminal.\x1b[0m\r\n\r\n');
 
       term.onData((data) => {
@@ -383,7 +383,8 @@
     const el = document.getElementById('sb-runtime');
     const bundled = runtimeStatus.bundled || {};
     const local = runtimeStatus.local || {};
-    if (f.langId === 'c' && bundled.tcc) { el.textContent = '● Bundled TinyCC (Offline)'; el.className = 'sb-badge'; }
+    if (f.langId === 'c' && bundled.gcc) { el.textContent = '● Bundled GCC (Full C, Offline)'; el.className = 'sb-badge'; }
+    else if (f.langId === 'cpp' && bundled.gpp) { el.textContent = '● Bundled G++ (Full C++, Offline)'; el.className = 'sb-badge'; }
     else if (f.langId === 'python' && bundled.python) { el.textContent = '● Bundled Python 3.12 (Offline)'; el.className = 'sb-badge'; }
     else if (f.langId === 'javascript') { el.textContent = '● Built-in Node.js (Offline)'; el.className = 'sb-badge'; }
     else if (f.langId === 'sql' && bundled.sqlite) { el.textContent = '● Bundled SQLite 3 (Offline)'; el.className = 'sb-badge'; }
@@ -482,13 +483,13 @@
     const b = runtimeStatus.bundled || {};
     const l = runtimeStatus.local || {};
     const rows = [
-      ['C (TinyCC 0.9.27 win64)', b.tcc || l.c, b.tcc ? 'Bundled Offline' : (l.c ? 'Local Compiler' : 'Online')],
+      ['C (Full GCC · w64devkit win64)', b.gcc || l.c, b.gcc ? 'Bundled Offline' : (l.c ? 'Local GCC' : 'Online')],
+      ['C++ (Full G++ C++20 · w64devkit)', b.gpp || l.cpp, b.gpp ? 'Bundled Offline' : (l.cpp ? 'Local G++' : 'Online')],
       ['Python 3.12 (embed amd64)', b.python || l.python, b.python ? 'Bundled Offline' : (l.python ? 'Local Python' : 'Online')],
       ['JavaScript (Node.js built-in)', true, 'Bundled Offline'],
       ['SQL (SQLite 3 win64)', b.sqlite || l.sql, b.sqlite ? 'Bundled Offline' : (l.sql ? 'Local SQLite' : 'Online')],
       ['HTML / CSS / JS Preview', true, 'Built-in Offline'],
       ['JSON Validator / Formatter', true, 'Built-in Offline'],
-      ['C++ (GCC 13 / local g++)', l.cpp, l.cpp ? 'Local Offline' : 'Online (Wandbox)'],
       ['Java (OpenJDK 21 / local javac)', l.java, l.java ? 'Local Offline' : 'Online (Wandbox)'],
       ['Go 1.24', l.go, l.go ? 'Local Offline' : 'Online (Wandbox)'],
       ['Rust', l.rust, l.rust ? 'Local Offline' : 'Online (Wandbox)'],

@@ -50,24 +50,27 @@ function findInPath(exe) {
 
 function resolveRuntimes() {
   const root = getRuntimesRoot();
-  const bundledTcc = path.join(root, 'tcc', 'tcc.exe');
+  const w64Bin = path.join(root, 'w64devkit', 'bin');
+  const bundledGcc = path.join(w64Bin, 'gcc.exe');
+  const bundledGpp = path.join(w64Bin, 'g++.exe');
   const bundledPy = path.join(root, 'python', 'python.exe');
   const bundledSql = path.join(root, 'sqlite', 'sqlite3.exe');
 
   return {
-    tcc: fs.existsSync(bundledTcc) ? bundledTcc : null,
+    w64Bin: fs.existsSync(bundledGcc) ? w64Bin : null,
+    gcc: fs.existsSync(bundledGcc) ? bundledGcc : (findInPath('gcc.exe') || findInPath('clang.exe')),
+    gpp: fs.existsSync(bundledGpp) ? bundledGpp : (findInPath('g++.exe') || findInPath('clang++.exe')),
     python: fs.existsSync(bundledPy) ? bundledPy : (findInPath('python.exe') || findInPath('python3')),
     node: process.execPath,
     sqlite: fs.existsSync(bundledSql) ? bundledSql : findInPath('sqlite3.exe'),
-    gcc: findInPath('gcc.exe') || findInPath('clang.exe'),
-    gpp: findInPath('g++.exe') || findInPath('clang++.exe'),
     javac: findInPath('javac.exe'),
     java: findInPath('java.exe'),
     go: findInPath('go.exe'),
     rustc: findInPath('rustc.exe'),
     bash: findInPath('bash.exe') || findInPath('sh.exe'),
     bundledFlags: {
-      tcc: fs.existsSync(bundledTcc),
+      gcc: fs.existsSync(bundledGcc),
+      gpp: fs.existsSync(bundledGpp),
       python: fs.existsSync(bundledPy),
       node: true,
       sqlite: fs.existsSync(bundledSql)
@@ -152,7 +155,7 @@ function runOnlineWandbox(lang, code, stdinText, t0) {
     headers: {
       'Content-Type': 'application/json; charset=UTF-8',
       'Content-Length': Buffer.byteLength(payload),
-      'User-Agent': 'DayCoderDesktop/4.0.1'
+      'User-Agent': 'DayCoderDesktop/4.1.0'
     }
   }, (res) => {
     let body = '';
@@ -182,7 +185,7 @@ function runOnlineWandbox(lang, code, stdinText, t0) {
   });
   req.on('error', (err) => {
     if (activeRunAborted) return;
-    sendData(`Online ${lang.label} failed: ${err.message}\nCheck internet connection or use bundled offline languages (C, Python, JavaScript, SQL, HTML, JSON).\n`, true);
+    sendData(`Online ${lang.label} failed: ${err.message}\nCheck internet connection or use bundled offline languages (C, C++, Python, JavaScript, SQL, HTML, JSON).\n`, true);
     sendDone('Online (offline?)', Date.now() - t0, 1);
   });
   req.on('timeout', () => req.destroy(new Error('Request timed out')));
@@ -218,7 +221,7 @@ function handleRun({ langId, code, mode, preStdin }) {
   }
 
   const localAvailable = (
-    (lang.id === 'c' && (rt.tcc || rt.gcc)) ||
+    (lang.id === 'c' && rt.gcc) ||
     (lang.id === 'cpp' && rt.gpp) ||
     (lang.id === 'python' && rt.python) ||
     (lang.id === 'javascript' && rt.node) ||
@@ -241,24 +244,26 @@ function handleRun({ langId, code, mode, preStdin }) {
     return;
   }
 
+  const makeChildEnv = (extraPath) => {
+    const env = Object.assign({}, process.env);
+    if (extraPath) env.PATH = extraPath + path.delimiter + (env.PATH || '');
+    return env;
+  };
+
   if (lang.id === 'c') {
     const src = path.join(tmpDir, 'main.c');
-    fs.writeFileSync(src, code, 'utf8');
     const exe = path.join(tmpDir, 'prog.exe');
-    if (rt.tcc) {
-      const tccDir = path.dirname(rt.tcc);
-      const args = ['-I', path.join(tccDir, 'include'), '-L', path.join(tccDir, 'lib'), '-o', exe, src];
-      spawnInteractive(rt.tcc, args, { cwd: tmpDir }, (rc) => {
-        if (activeRunAborted) return;
-        if (rc !== 0) { sendDone('Bundled TinyCC (compile error)', Date.now() - t0, rc); return; }
-        spawnInteractive(exe, [], { cwd: tmpDir }, (ec) => sendDone('Bundled TinyCC (Offline C)', Date.now() - t0, ec));
-      });
-    } else {
-      spawnInteractive(rt.gcc, [src, '-O2', '-o', exe], { cwd: tmpDir }, (rc) => {
-        if (activeRunAborted || rc !== 0) { sendDone('Local GCC', Date.now() - t0, rc); return; }
-        spawnInteractive(exe, [], { cwd: tmpDir }, (ec) => sendDone('Local GCC (Offline C)', Date.now() - t0, ec));
-      });
-    }
+    const unbufHdr = path.join(tmpDir, 'dc_unbuf.h');
+    fs.writeFileSync(src, code, 'utf8');
+    // Unbuffer stdout/stderr so printf prompts appear immediately before scanf in unified terminal
+    fs.writeFileSync(unbufHdr, '#include <stdio.h>\n__attribute__((constructor)) static void _dc_u(void){ setvbuf(stdout,NULL,_IONBF,0); setvbuf(stderr,NULL,_IONBF,0); }\n', 'utf8');
+    const env = makeChildEnv(rt.w64Bin);
+    const label = rt.bundledFlags.gcc ? 'Bundled GCC (Full C, Offline)' : 'Local GCC (Offline C)';
+    spawnInteractive(rt.gcc, ['-std=gnu17', '-O2', '-static', '-include', unbufHdr, src, '-o', exe, '-lm'], { cwd: tmpDir, env }, (rc) => {
+      if (activeRunAborted) return;
+      if (rc !== 0) { sendDone(label + ' · compile error', Date.now() - t0, rc); return; }
+      spawnInteractive(exe, [], { cwd: tmpDir, env }, (ec) => sendDone(label, Date.now() - t0, ec));
+    });
   } else if (lang.id === 'python') {
     const src = path.join(tmpDir, 'script.py');
     fs.writeFileSync(src, code, 'utf8');
@@ -278,10 +283,15 @@ function handleRun({ langId, code, mode, preStdin }) {
   } else if (lang.id === 'cpp') {
     const src = path.join(tmpDir, 'main.cpp');
     const exe = path.join(tmpDir, 'prog_cpp.exe');
+    const unbufHdr = path.join(tmpDir, 'dc_unbuf_cpp.h');
     fs.writeFileSync(src, code, 'utf8');
-    spawnInteractive(rt.gpp, [src, '-std=c++17', '-O2', '-o', exe], { cwd: tmpDir }, (rc) => {
-      if (activeRunAborted || rc !== 0) { sendDone('Local G++', Date.now() - t0, rc); return; }
-      spawnInteractive(exe, [], { cwd: tmpDir }, (ec) => sendDone('Local G++ (Offline C++)', Date.now() - t0, ec));
+    fs.writeFileSync(unbufHdr, '#include <cstdio>\n__attribute__((constructor)) static void _dc_u_cpp(){ setvbuf(stdout,nullptr,_IONBF,0); setvbuf(stderr,nullptr,_IONBF,0); }\n', 'utf8');
+    const env = makeChildEnv(rt.w64Bin);
+    const label = rt.bundledFlags.gpp ? 'Bundled G++ (Full C++, Offline)' : 'Local G++ (Offline C++)';
+    spawnInteractive(rt.gpp, ['-std=gnu++20', '-O2', '-static', '-include', unbufHdr, src, '-o', exe], { cwd: tmpDir, env }, (rc) => {
+      if (activeRunAborted) return;
+      if (rc !== 0) { sendDone(label + ' · compile error', Date.now() - t0, rc); return; }
+      spawnInteractive(exe, [], { cwd: tmpDir, env }, (ec) => sendDone(label, Date.now() - t0, ec));
     });
   } else if (lang.id === 'java') {
     const m = code.match(/public\s+class\s+([A-Za-z_][A-Za-z0-9_]*)/);
@@ -367,7 +377,7 @@ ipcMain.handle('runtimes:status', () => {
   return {
     bundled: rt.bundledFlags,
     local: {
-      c: Boolean(rt.tcc || rt.gcc),
+      c: Boolean(rt.gcc),
       cpp: Boolean(rt.gpp),
       python: Boolean(rt.python),
       javascript: Boolean(rt.node),

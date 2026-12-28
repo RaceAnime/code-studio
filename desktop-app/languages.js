@@ -1,14 +1,13 @@
 const LANGUAGES = [
   {
     id: 'c', label: 'C', ext: 'c', monaco: 'c', accent: '#38BDF8',
-    defaultFile: 'main.c', wandbox: 'gcc-13.2.0-c', bundled: 'tcc',
+    defaultFile: 'main.c', wandbox: 'gcc-13.2.0-c', bundled: 'gcc',
     template: `#include <stdio.h>
 
 int main() {
     int n;
-    printf("Hello from Day Coder (Bundled C)!\\n");
+    printf("Hello from Day Coder (Full GCC C)!\\n");
     printf("Enter a number: ");
-    fflush(stdout);
     if (scanf("%d", &n) == 1) {
         for (int i = 1; i <= n; i++) {
             printf("%d^2 = %d\\n", i, i * i);
@@ -20,7 +19,7 @@ int main() {
   },
   {
     id: 'cpp', label: 'C++', ext: 'cpp', monaco: 'cpp', accent: '#60A5FA',
-    defaultFile: 'main.cpp', wandbox: 'gcc-13.2.0', bundled: null,
+    defaultFile: 'main.cpp', wandbox: 'gcc-13.2.0', bundled: 'gpp',
     template: `#include <iostream>
 using namespace std;
 
