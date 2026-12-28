@@ -1,0 +1,9 @@
+{
+  "name": "day-coder-desktop",
+  "productName": "Day Coder",
+  "version": "4.0.0",
+  "description": "Independent dual-mode desktop IDE with bundled offline C (TinyCC), Python 3.12, Node.js, SQLite3, live HTML preview, Monaco Editor, and unified interactive terminal.",
+  "main": "main.js",
+  "author": "RaceAnime",
+  "license": "MIT"
+}

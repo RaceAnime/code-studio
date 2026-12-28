@@ -1,0 +1,448 @@
+const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const https = require('https');
+const { spawn, execFileSync } = require('child_process');
+const { LANGUAGES } = require('./languages');
+
+let mainWindow = null;
+let activeChild = null;
+let activeRunAborted = false;
+
+function getRuntimesRoot() {
+  const candidates = [
+    path.join(process.resourcesPath || '', 'runtimes'),
+    path.join(__dirname, '..', 'runtimes'),
+    path.join(__dirname, 'runtimes')
+  ];
+  for (const c of candidates) {
+    if (c && fs.existsSync(c)) return c;
+  }
+  return path.join(process.resourcesPath || __dirname, 'runtimes');
+}
+
+function getWorkspacePath() {
+  const dir = path.join(app.getPath('userData'), 'workspace');
+  fs.mkdirSync(dir, { recursive: true });
+  return path.join(dir, 'state.json');
+}
+
+function findInPath(exe) {
+  try {
+    const out = execFileSync(process.platform === 'win32' ? 'where.exe' : 'which', [exe], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']
+    });
+    const first = out.split(/\r?\n/).map(s => s.trim()).find(Boolean);
+    return first || null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveRuntimes() {
+  const root = getRuntimesRoot();
+  const bundledTcc = path.join(root, 'tcc', 'tcc.exe');
+  const bundledPy = path.join(root, 'python', 'python.exe');
+  const bundledSql = path.join(root, 'sqlite', 'sqlite3.exe');
+
+  return {
+    tcc: fs.existsSync(bundledTcc) ? bundledTcc : null,
+    python: fs.existsSync(bundledPy) ? bundledPy : (findInPath('python.exe') || findInPath('python3')),
+    node: process.execPath, // Electron runs as real Node.js with ELECTRON_RUN_AS_NODE=1
+    sqlite: fs.existsSync(bundledSql) ? bundledSql : findInPath('sqlite3.exe'),
+    gcc: findInPath('gcc.exe') || findInPath('clang.exe'),
+    gpp: findInPath('g++.exe') || findInPath('clang++.exe'),
+    javac: findInPath('javac.exe'),
+    java: findInPath('java.exe'),
+    go: findInPath('go.exe'),
+    rustc: findInPath('rustc.exe'),
+    bash: findInPath('bash.exe') || findInPath('sh.exe'),
+    bundledFlags: {
+      tcc: fs.existsSync(bundledTcc),
+      python: fs.existsSync(bundledPy),
+      node: true,
+      sqlite: fs.existsSync(bundledSql)
+    }
+  };
+}
+
+function sendData(text, isError = false) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('runner:data', { text, isError });
+  }
+}
+
+function sendDone(engine, elapsedMs, code = 0) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('runner:done', { engine, elapsedMs, code });
+  }
+}
+
+function stopActive() {
+  activeRunAborted = true;
+  if (activeChild) {
+    try {
+      if (process.platform === 'win32' && activeChild.pid) {
+        spawn('taskkill.exe', ['/PID', String(activeChild.pid), '/T', '/F'], { windowsHide: true });
+      } else {
+        activeChild.kill('SIGKILL');
+      }
+    } catch {}
+    activeChild = null;
+  }
+}
+
+function spawnInteractive(cmd, args, opts, cb) {
+  const child = spawn(cmd, args, {
+    cwd: opts.cwd,
+    env: opts.env || process.env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true
+  });
+  activeChild = child;
+
+  child.stdout.on('data', (buf) => {
+    sendData(buf.toString('utf8'), false);
+  });
+  child.stderr.on('data', (buf) => {
+    sendData(buf.toString('utf8'), true);
+  });
+  child.on('error', (err) => {
+    sendData(`Failed to start ${cmd}: ${err.message}\n`, true);
+    if (activeChild === child) activeChild = null;
+    cb(1);
+  });
+  child.on('close', (code) => {
+    if (activeChild === child) activeChild = null;
+    cb(code ?? 0);
+  });
+}
+
+function runOnlineWandbox(lang, code, stdinText, t0) {
+  if (!lang.wandbox) {
+    sendData(`${lang.label} runs locally only.\n`, true);
+    sendDone('Local', Date.now() - t0, 1);
+    return;
+  }
+  const payload = JSON.stringify({
+    compiler: lang.wandbox,
+    code,
+    stdin: stdinText || '',
+    save: false
+  });
+  const req = https.request({
+    hostname: 'wandbox.org',
+    path: '/api/compile.json',
+    method: 'POST',
+    timeout: 25000,
+    headers: {
+      'Content-Type': 'application/json; charset=UTF-8',
+      'Content-Length': Buffer.byteLength(payload),
+      'User-Agent': 'DayCoderDesktop/4.0'
+    }
+  }, (res) => {
+    let body = '';
+    res.on('data', (c) => { body += c.toString('utf8'); });
+    res.on('end', () => {
+      if (activeRunAborted) return;
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        sendData(`Online compiler error (HTTP ${res.statusCode}): ${body.slice(0, 300)}\n`, true);
+        sendDone('Online error', Date.now() - t0, 1);
+        return;
+      }
+      try {
+        const json = JSON.parse(body);
+        if (json.program_output) sendData(json.program_output, false);
+        else if (json.compiler_output) sendData(json.compiler_output, false);
+        if (json.compiler_error) sendData(json.compiler_error + '\n', true);
+        if (json.program_error) sendData(json.program_error + '\n', true);
+        if (!json.program_output && !json.compiler_output && !json.compiler_error && !json.program_error) {
+          sendData(`(No output — exit code ${json.status ?? 0})\n`, false);
+        }
+        sendDone(`Online · ${lang.wandbox}`, Date.now() - t0, Number(json.status || 0));
+      } catch (e) {
+        sendData(`Invalid response: ${e.message}\n`, true);
+        sendDone('Online error', Date.now() - t0, 1);
+      }
+    });
+  });
+  req.on('error', (err) => {
+    if (activeRunAborted) return;
+    sendData(`Online ${lang.label} failed: ${err.message}\nCheck internet connection or use bundled offline languages (C, Python, JavaScript, SQL, HTML, JSON).\n`, true);
+    sendDone('Online (offline?)', Date.now() - t0, 1);
+  });
+  req.on('timeout', () => {
+    req.destroy(new Error('Request timed out'));
+  });
+  req.write(payload);
+  req.end();
+}
+
+function handleRun({ langId, code, mode, preStdin }) {
+  stopActive();
+  activeRunAborted = false;
+  const t0 = Date.now();
+  const lang = LANGUAGES.find(l => l.id === langId) || LANGUAGES[0];
+  const rt = resolveRuntimes();
+  const tmpDir = path.join(os.tmpdir(), 'daycoder-run');
+  fs.mkdirSync(tmpDir, { recursive: true });
+
+  // Built-in JSON validator & formatter
+  if (lang.id === 'json') {
+    try {
+      const parsed = JSON.parse(code);
+      sendData('Valid JSON!\n\n' + JSON.stringify(parsed, null, 2) + '\n', false);
+      sendDone('Built-in JSON', Date.now() - t0, 0);
+    } catch (e) {
+      sendData(`JSON Error: ${e.message}\n`, true);
+      sendDone('Built-in JSON', Date.now() - t0, 1);
+    }
+    return;
+  }
+
+  // Built-in HTML preview happens in renderer tab
+  if (lang.id === 'html') {
+    sendData('Live HTML/CSS/JS preview updated in the Preview tab.\n', false);
+    sendDone('Built-in Preview', Date.now() - t0, 0);
+    return;
+  }
+
+  const localAvailable = (
+    (lang.id === 'c' && (rt.tcc || rt.gcc)) ||
+    (lang.id === 'cpp' && rt.gpp) ||
+    (lang.id === 'python' && rt.python) ||
+    (lang.id === 'javascript' && rt.node) ||
+    (lang.id === 'java' && rt.javac && rt.java) ||
+    (lang.id === 'sql' && rt.sqlite) ||
+    (lang.id === 'go' && rt.go) ||
+    (lang.id === 'rust' && rt.rustc) ||
+    (lang.id === 'bash' && rt.bash)
+  );
+
+  const useOffline = mode === 'offline' || (mode === 'auto' && localAvailable);
+  if (!useOffline) {
+    runOnlineWandbox(lang, code, preStdin, t0);
+    return;
+  }
+
+  if (!localAvailable) {
+    sendData(`No local runtime installed for ${lang.label}. Switch mode to Auto or Online!\n`, true);
+    sendDone('Missing local runtime', Date.now() - t0, 1);
+    return;
+  }
+
+  if (lang.id === 'c') {
+    const src = path.join(tmpDir, 'main.c');
+    fs.writeFileSync(src, code, 'utf8');
+    if (rt.tcc) {
+      const exe = path.join(tmpDir, 'prog.exe');
+      const tccDir = path.dirname(rt.tcc);
+      const args = ['-I', path.join(tccDir, 'include'), '-L', path.join(tccDir, 'lib'), '-o', exe, src];
+      spawnInteractive(rt.tcc, args, { cwd: tmpDir }, (rc) => {
+        if (activeRunAborted) return;
+        if (rc !== 0) {
+          sendDone('Bundled TinyCC (compile error)', Date.now() - t0, rc);
+          return;
+        }
+        spawnInteractive(exe, [], { cwd: tmpDir }, (ec) => sendDone('Bundled TinyCC (Offline C)', Date.now() - t0, ec));
+      });
+    } else {
+      const exe = path.join(tmpDir, 'prog.exe');
+      spawnInteractive(rt.gcc, [src, '-O2', '-o', exe], { cwd: tmpDir }, (rc) => {
+        if (activeRunAborted || rc !== 0) { sendDone('Local GCC', Date.now() - t0, rc); return; }
+        spawnInteractive(exe, [], { cwd: tmpDir }, (ec) => sendDone('Local GCC (Offline C)', Date.now() - t0, ec));
+      });
+    }
+  } else if (lang.id === 'python') {
+    const src = path.join(tmpDir, 'script.py');
+    fs.writeFileSync(src, code, 'utf8');
+    const env = Object.assign({}, process.env, { PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' });
+    const label = rt.bundledFlags.python ? 'Bundled Python 3.12 (Offline)' : 'Local Python';
+    spawnInteractive(rt.python, ['-u', src], { cwd: tmpDir, env }, (ec) => sendDone(label, Date.now() - t0, ec));
+  } else if (lang.id === 'javascript') {
+    const src = path.join(tmpDir, 'app.js');
+    fs.writeFileSync(src, code, 'utf8');
+    const env = Object.assign({}, process.env, { ELECTRON_RUN_AS_NODE: '1' });
+    spawnInteractive(rt.node, [src], { cwd: tmpDir, env }, (ec) => sendDone('Built-in Node.js (Offline)', Date.now() - t0, ec));
+  } else if (lang.id === 'sql') {
+    const src = path.join(tmpDir, 'query.sql');
+    fs.writeFileSync(src, code, 'utf8');
+    const label = rt.bundledFlags.sqlite ? 'Bundled SQLite 3 (Offline)' : 'Local SQLite';
+    spawnInteractive(rt.sqlite, ['-header', '-column', ':memory:', `.read ${src.replace(/\\/g, '/')}`], { cwd: tmpDir }, (ec) => sendDone(label, Date.now() - t0, ec));
+  } else if (lang.id === 'cpp') {
+    const src = path.join(tmpDir, 'main.cpp');
+    const exe = path.join(tmpDir, 'prog_cpp.exe');
+    fs.writeFileSync(src, code, 'utf8');
+    spawnInteractive(rt.gpp, [src, '-std=c++17', '-O2', '-o', exe], { cwd: tmpDir }, (rc) => {
+      if (activeRunAborted || rc !== 0) { sendDone('Local G++', Date.now() - t0, rc); return; }
+      spawnInteractive(exe, [], { cwd: tmpDir }, (ec) => sendDone('Local G++ (Offline C++)', Date.now() - t0, ec));
+    });
+  } else if (lang.id === 'java') {
+    const m = code.match(/public\s+class\s+([A-Za-z_][A-Za-z0-9_]*)/);
+    const cls = m ? m[1] : 'Main';
+    const src = path.join(tmpDir, `${cls}.java`);
+    fs.writeFileSync(src, code, 'utf8');
+    spawnInteractive(rt.javac, [src], { cwd: tmpDir }, (rc) => {
+      if (activeRunAborted || rc !== 0) { sendDone('Local OpenJDK', Date.now() - t0, rc); return; }
+      spawnInteractive(rt.java, ['-cp', tmpDir, cls], { cwd: tmpDir }, (ec) => sendDone('Local OpenJDK (Offline)', Date.now() - t0, ec));
+    });
+  } else if (lang.id === 'go') {
+    const src = path.join(tmpDir, 'main.go');
+    fs.writeFileSync(src, code, 'utf8');
+    spawnInteractive(rt.go, ['run', src], { cwd: tmpDir }, (ec) => sendDone('Local Go', Date.now() - t0, ec));
+  } else if (lang.id === 'rust') {
+    const src = path.join(tmpDir, 'main.rs');
+    const exe = path.join(tmpDir, 'prog_rs.exe');
+    fs.writeFileSync(src, code, 'utf8');
+    spawnInteractive(rt.rustc, [src, '-o', exe], { cwd: tmpDir }, (rc) => {
+      if (activeRunAborted || rc !== 0) { sendDone('Local Rust', Date.now() - t0, rc); return; }
+      spawnInteractive(exe, [], { cwd: tmpDir }, (ec) => sendDone('Local Rust', Date.now() - t0, ec));
+    });
+  } else if (lang.id === 'bash') {
+    const src = path.join(tmpDir, 'script.sh');
+    fs.writeFileSync(src, code, 'utf8');
+    spawnInteractive(rt.bash, [src], { cwd: tmpDir }, (ec) => sendDone('Local Bash', Date.now() - t0, ec));
+  }
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    minWidth: 820,
+    minHeight: 540,
+    backgroundColor: '#061017',
+    title: 'Day Coder',
+    frame: false,
+    titleBarStyle: 'hidden',
+    icon: path.join(__dirname, 'icon.png'),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false
+    }
+  });
+  mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+}
+
+app.whenReady().then(() => {
+  createWindow();
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  stopActive();
+  if (process.platform !== 'darwin') app.quit();
+});
+
+// IPC handlers
+ipcMain.handle('runtimes:status', () => {
+  const rt = resolveRuntimes();
+  return {
+    bundled: rt.bundledFlags,
+    local: {
+      c: Boolean(rt.tcc || rt.gcc),
+      cpp: Boolean(rt.gpp),
+      python: Boolean(rt.python),
+      javascript: Boolean(rt.node),
+      java: Boolean(rt.javac && rt.java),
+      sql: Boolean(rt.sqlite),
+      go: Boolean(rt.go),
+      rust: Boolean(rt.rustc),
+      bash: Boolean(rt.bash),
+      html: true,
+      json: true,
+      typescript: false
+    }
+  };
+});
+
+ipcMain.handle('workspace:load', () => {
+  const p = getWorkspacePath();
+  if (fs.existsSync(p)) {
+    try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch {}
+  }
+  return null;
+});
+
+ipcMain.handle('workspace:save', (_e, data) => {
+  try {
+    fs.writeFileSync(getWorkspacePath(), JSON.stringify(data, null, 2), 'utf8');
+    return true;
+  } catch { return false; }
+});
+
+ipcMain.handle('fs:openFile', async () => {
+  const res = await dialog.showOpenDialog(mainWindow, {
+    properties: ['openFile'],
+    filters: [
+      { name: 'Code Files', extensions: ['c','cpp','h','hpp','py','js','ts','java','html','css','sql','go','rs','sh','json','txt'] },
+      { name: 'All Files', extensions: ['*'] }
+    ]
+  });
+  if (res.canceled || !res.filePaths[0]) return null;
+  const p = res.filePaths[0];
+  return { path: p, name: path.basename(p), content: fs.readFileSync(p, 'utf8') };
+});
+
+ipcMain.handle('fs:openFolder', async () => {
+  const res = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory'] });
+  if (res.canceled || !res.filePaths[0]) return null;
+  return res.filePaths[0];
+});
+
+ipcMain.handle('fs:listDir', (_e, dir) => {
+  try {
+    const entries = fs.readdirSync(dir, { withFileTypes: true })
+      .filter(d => !d.name.startsWith('.') && d.name !== 'node_modules')
+      .map(d => ({ name: d.name, path: path.join(dir, d.name), isDir: d.isDirectory() }))
+      .sort((a, b) => (b.isDir - a.isDir) || a.name.localeCompare(b.name));
+    return entries;
+  } catch { return []; }
+});
+
+ipcMain.handle('fs:readFile', (_e, p) => {
+  try { return { path: p, name: path.basename(p), content: fs.readFileSync(p, 'utf8') }; }
+  catch { return null; }
+});
+
+ipcMain.handle('fs:saveFile', async (_e, { filePath, defaultName, content }) => {
+  let target = filePath;
+  if (!target) {
+    const res = await dialog.showSaveDialog(mainWindow, { defaultPath: defaultName || 'main.c' });
+    if (res.canceled || !res.filePath) return null;
+    target = res.filePath;
+  }
+  fs.writeFileSync(target, content, 'utf8');
+  return { path: target, name: path.basename(target) };
+});
+
+ipcMain.handle('fs:createFileInDir', (_e, { dir, name, content }) => {
+  const target = path.join(dir, name);
+  fs.writeFileSync(target, content || '', 'utf8');
+  return { path: target, name };
+});
+
+ipcMain.handle('runner:run', (_e, payload) => {
+  handleRun(payload);
+  return true;
+});
+
+ipcMain.on('runner:stdin', (_e, line) => {
+  if (activeChild && activeChild.stdin && !activeChild.stdin.destroyed) {
+    try { activeChild.stdin.write(line + '\n'); } catch {}
+  }
+});
+
+ipcMain.on('runner:stop', () => stopActive());
+ipcMain.on('shell:openExternal', (_e, url) => shell.openExternal(url));
+ipcMain.on('win:minimize', () => mainWindow && mainWindow.minimize());
+ipcMain.on('win:maximize', () => {
+  if (!mainWindow) return;
+  mainWindow.isMaximized() ? mainWindow.unmaximize() : mainWindow.maximize();
+});
+ipcMain.on('win:close', () => mainWindow && mainWindow.close());
