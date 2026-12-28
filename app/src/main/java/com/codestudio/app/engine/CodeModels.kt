@@ -92,7 +92,7 @@ print("sqrt(144) =", math.sqrt(144))
         id = "javascript", label = "JS", ext = "js", accentHex = "#FBBF24",
         offlineCapable = true, wandboxCompiler = "nodejs-20.17.0", wandboxFallback = "nodejs-18.20.4",
         template = """const greet = (name) => `Hello, ${'$'}{name}!`;
-console.log(greet("Code Race"));
+console.log(greet("Day Coder"));
 
 const sq = [1, 2, 3, 4, 5].map(x => x * x);
 console.log("Squares:", sq);
@@ -179,7 +179,7 @@ done
         id = "json", label = "JSON", ext = "json", accentHex = "#A78BFA",
         offlineCapable = true, wandboxCompiler = null, wandboxFallback = null,
         template = """{
-  "app": "Code Race",
+  "app": "Day Coder",
   "modes": ["Offline Interpreter", "Online Wandbox Compiler"],
   "languages": 12
 }
@@ -375,28 +375,58 @@ object LocalDbRunner {
 
 object SyntaxHighlighter {
     private val KW = mapOf(
-        CodeLanguage.C to setOf("int", "float", "double", "char", "void", "long", "short", "unsigned", "signed", "struct", "typedef", "const", "static", "return", "if", "else", "for", "while", "do", "switch", "case", "break", "continue", "default", "sizeof", "NULL", "enum", "union"),
-        CodeLanguage.CPP to setOf("int", "float", "double", "char", "void", "bool", "auto", "long", "short", "unsigned", "class", "struct", "public", "private", "protected", "namespace", "using", "template", "typename", "const", "static", "return", "if", "else", "for", "while", "do", "switch", "case", "break", "continue", "new", "delete", "true", "false", "nullptr", "try", "catch", "throw", "virtual", "override", "vector", "string", "cout", "cin", "endl"),
-        CodeLanguage.JAVA to setOf("public", "private", "protected", "class", "interface", "extends", "implements", "static", "final", "void", "int", "long", "double", "float", "boolean", "char", "byte", "short", "return", "if", "else", "for", "while", "do", "switch", "case", "break", "continue", "new", "this", "super", "try", "catch", "finally", "throw", "throws", "true", "false", "null", "import", "package", "String", "System"),
-        CodeLanguage.PYTHON to setOf("def", "return", "if", "elif", "else", "for", "in", "while", "break", "continue", "pass", "import", "from", "as", "class", "and", "or", "not", "True", "False", "None", "try", "except", "finally", "with", "lambda", "yield", "global", "assert"),
-        CodeLanguage.JAVASCRIPT to setOf("const", "let", "var", "function", "return", "if", "else", "for", "while", "do", "switch", "case", "break", "continue", "new", "class", "extends", "import", "export", "from", "true", "false", "null", "undefined", "try", "catch", "finally", "async", "await", "throw", "typeof", "this"),
-        CodeLanguage.TYPESCRIPT to setOf("const", "let", "var", "function", "return", "if", "else", "for", "while", "interface", "type", "class", "extends", "implements", "number", "string", "boolean", "any", "void", "true", "false", "null", "import", "export", "async", "await"),
-        CodeLanguage.GO to setOf("package", "import", "func", "var", "const", "type", "struct", "interface", "return", "if", "else", "for", "range", "switch", "case", "default", "break", "continue", "go", "defer", "chan", "map", "int", "string", "bool", "float64", "true", "false", "nil"),
-        CodeLanguage.RUST to setOf("fn", "let", "mut", "const", "struct", "enum", "impl", "trait", "pub", "use", "mod", "return", "if", "else", "for", "in", "while", "loop", "match", "break", "continue", "true", "false", "Some", "None", "Ok", "Err", "i32", "i64", "f64", "bool", "String", "Vec"),
-        CodeLanguage.SQL to setOf("SELECT", "FROM", "WHERE", "INSERT", "INTO", "VALUES", "UPDATE", "SET", "DELETE", "CREATE", "TABLE", "DROP", "ALTER", "PRIMARY", "KEY", "INTEGER", "INT", "TEXT", "REAL", "NULL", "NOT", "AND", "OR", "ORDER", "BY", "ASC", "DESC", "GROUP", "HAVING", "LIMIT", "JOIN", "LEFT", "INNER", "ON", "AS", "DISTINCT", "COUNT", "SUM", "AVG", "MIN", "MAX"),
-        CodeLanguage.BASH to setOf("if", "then", "elif", "else", "fi", "for", "in", "do", "done", "while", "case", "esac", "function", "return", "exit", "export", "local", "echo", "read", "cd", "ls", "grep", "sed", "awk", "cat", "true", "false"),
+        CodeLanguage.C to setOf("auto", "break", "case", "const", "continue", "default", "do", "else", "enum", "extern", "for", "goto", "if", "inline", "register", "restrict", "return", "sizeof", "static", "struct", "switch", "typedef", "union", "volatile", "while", "NULL"),
+        CodeLanguage.CPP to setOf("alignas", "alignof", "auto", "break", "case", "catch", "class", "const", "constexpr", "continue", "default", "delete", "do", "else", "enum", "explicit", "extern", "false", "for", "friend", "goto", "if", "inline", "namespace", "new", "noexcept", "nullptr", "operator", "override", "private", "protected", "public", "return", "sizeof", "static", "struct", "switch", "template", "this", "throw", "true", "try", "typedef", "typename", "using", "virtual", "volatile", "while", "cout", "cin", "cerr", "endl", "std"),
+        CodeLanguage.JAVA to setOf("abstract", "assert", "break", "case", "catch", "class", "continue", "default", "do", "else", "enum", "extends", "final", "finally", "for", "if", "implements", "import", "instanceof", "interface", "native", "new", "null", "package", "private", "protected", "public", "return", "static", "super", "switch", "synchronized", "this", "throw", "throws", "transient", "true", "false", "try", "volatile", "while", "var"),
+        CodeLanguage.PYTHON to setOf("False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield", "self", "match", "case"),
+        CodeLanguage.JAVASCRIPT to setOf("async", "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do", "else", "export", "extends", "false", "finally", "for", "function", "if", "import", "in", "instanceof", "let", "new", "null", "of", "return", "static", "super", "switch", "this", "throw", "true", "try", "typeof", "undefined", "var", "void", "while", "yield"),
+        CodeLanguage.TYPESCRIPT to setOf("abstract", "as", "async", "await", "break", "case", "catch", "class", "const", "continue", "declare", "default", "do", "else", "enum", "export", "extends", "false", "finally", "for", "from", "function", "if", "implements", "import", "in", "interface", "keyof", "let", "namespace", "new", "null", "of", "private", "protected", "public", "readonly", "return", "static", "super", "switch", "this", "throw", "true", "try", "type", "typeof", "undefined", "var", "while", "yield"),
+        CodeLanguage.GO to setOf("break", "case", "chan", "const", "continue", "default", "defer", "else", "fallthrough", "false", "for", "func", "go", "goto", "if", "import", "interface", "map", "nil", "package", "range", "return", "select", "struct", "switch", "true", "type", "var"),
+        CodeLanguage.RUST to setOf("as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true", "type", "unsafe", "use", "where", "while"),
+        CodeLanguage.SQL to setOf("SELECT", "FROM", "WHERE", "INSERT", "INTO", "VALUES", "UPDATE", "SET", "DELETE", "CREATE", "TABLE", "DROP", "ALTER", "PRIMARY", "KEY", "FOREIGN", "REFERENCES", "NOT", "NULL", "AND", "OR", "ORDER", "BY", "ASC", "DESC", "GROUP", "HAVING", "LIMIT", "OFFSET", "JOIN", "LEFT", "RIGHT", "INNER", "OUTER", "ON", "AS", "DISTINCT", "UNION", "EXISTS", "BETWEEN", "LIKE", "IN", "IS", "CASE", "WHEN", "THEN", "ELSE", "END", "PRAGMA", "WITH", "EXPLAIN", "INDEX", "UNIQUE", "DEFAULT"),
+        CodeLanguage.BASH to setOf("if", "then", "elif", "else", "fi", "for", "in", "do", "done", "while", "until", "case", "esac", "function", "return", "exit", "export", "local", "echo", "printf", "read", "cd", "ls", "grep", "sed", "awk", "cat", "chmod", "mkdir", "rm", "cp", "mv", "true", "false", "unset", "source"),
         CodeLanguage.JSON to setOf("true", "false", "null"),
         CodeLanguage.HTML to emptySet()
     )
 
-    fun highlight(code: String, lang: CodeLanguage, isDark: Boolean): AnnotatedString {
+    private val TYPES = mapOf(
+        CodeLanguage.C to setOf("int", "float", "double", "char", "void", "long", "short", "unsigned", "signed", "size_t", "ssize_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "int8_t", "int16_t", "int32_t", "int64_t", "bool", "FILE"),
+        CodeLanguage.CPP to setOf("int", "float", "double", "char", "void", "bool", "long", "short", "unsigned", "signed", "size_t", "string", "vector", "map", "unordered_map", "set", "pair", "queue", "stack", "array", "unique_ptr", "shared_ptr"),
+        CodeLanguage.JAVA to setOf("int", "long", "double", "float", "boolean", "char", "byte", "short", "void", "String", "Integer", "Long", "Double", "Boolean", "Object", "List", "ArrayList", "Map", "HashMap", "Set", "HashSet", "Scanner", "System", "Math"),
+        CodeLanguage.PYTHON to setOf("int", "float", "str", "bool", "list", "dict", "set", "tuple", "bytes", "object", "Exception"),
+        CodeLanguage.TYPESCRIPT to setOf("number", "string", "boolean", "any", "void", "never", "unknown", "object", "Promise", "Array", "Record"),
+        CodeLanguage.GO to setOf("int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64", "float32", "float64", "string", "bool", "byte", "rune", "error"),
+        CodeLanguage.RUST to setOf("i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64", "bool", "char", "str", "String", "Vec", "Option", "Result", "Some", "None", "Ok", "Err", "Box"),
+        CodeLanguage.SQL to setOf("INTEGER", "INT", "TEXT", "REAL", "BLOB", "NUMERIC", "VARCHAR", "CHAR", "BOOLEAN", "DATE", "DATETIME", "COUNT", "SUM", "AVG", "MIN", "MAX", "COALESCE")
+    )
+
+    fun highlight(
+        code: String,
+        lang: CodeLanguage,
+        isDark: Boolean,
+        cursorOffset: Int = -1,
+        highlightActiveLine: Boolean = true,
+        searchMatches: List<IntRange> = emptyList(),
+        activeMatchIdx: Int = -1
+    ): AnnotatedString {
         val kwColor = if (isDark) Color(0xFF38BDF8) else Color(0xFF0369A1)
-        val strColor = if (isDark) Color(0xFF86EFAC) else Color(0xFF0F766E)
+        val typeColor = if (isDark) Color(0xFF4EC9B0) else Color(0xFF0F766E)
+        val fnColor = if (isDark) Color(0xFFDCDCAA) else Color(0xFF854D0E)
+        val strColor = if (isDark) Color(0xFF86EFAC) else Color(0xFF15803D)
         val cmtColor = if (isDark) Color(0xFF64748B) else Color(0xFF7B93A0)
         val numColor = if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
         val dirColor = if (isDark) Color(0xFFC084FC) else Color(0xFF7C3AED)
         val tagColor = if (isDark) Color(0xFFFB7185) else Color(0xFFBE123C)
+        val attrColor = if (isDark) Color(0xFF7DD3FC) else Color(0xFF0369A1)
+        val opColor = if (isDark) Color(0xFF94A3B8) else Color(0xFF475569)
+        val activeLineBg = if (isDark) Color(0x1822D3EE) else Color(0x1400899D)
+        val bracketBg = if (isDark) Color(0x3D22D3EE) else Color(0x3300899D)
+        val badBracketBg = Color(0x44EF4444)
+        val matchBg = if (isDark) Color(0x55FBBF24) else Color(0x44F59E0B)
+        val activeMatchBg = if (isDark) Color(0x8822D3EE) else Color(0x6606B6D4)
+
         val kwSet = KW[lang].orEmpty()
+        val typeSet = TYPES[lang].orEmpty()
         val isSql = lang == CodeLanguage.SQL
         val hashComment = lang == CodeLanguage.PYTHON || lang == CodeLanguage.BASH
         val slashComment = lang !in listOf(CodeLanguage.PYTHON, CodeLanguage.BASH, CodeLanguage.SQL, CodeLanguage.HTML, CodeLanguage.JSON)
@@ -404,58 +434,202 @@ object SyntaxHighlighter {
         return buildAnnotatedString {
             append(code)
             val n = code.length
+
+            // Current line subtle highlight (VS Code style)
+            if (highlightActiveLine && cursorOffset in 0..n && n > 0) {
+                val range = CodeEditorEngine.currentLineRange(code, cursorOffset)
+                if (range.last > range.first) {
+                    addStyle(SpanStyle(background = activeLineBg), range.first, range.last)
+                }
+            }
+
+            // Search matches highlight
+            searchMatches.forEachIndexed { idx, r ->
+                val s = r.first.coerceIn(0, n)
+                val e = (r.last + 1).coerceIn(s, n)
+                if (e > s) {
+                    addStyle(SpanStyle(background = if (idx == activeMatchIdx) activeMatchBg else matchBg), s, e)
+                }
+            }
+
             var i = 0
             while (i < n) {
                 val ch = code[i]
+
+                // Line comments
                 if ((hashComment && ch == '#') ||
                     (slashComment && ch == '/' && i + 1 < n && code[i + 1] == '/') ||
                     (isSql && ch == '-' && i + 1 < n && code[i + 1] == '-')
                 ) {
                     val s = i; while (i < n && code[i] != '\n') i++
-                    addStyle(SpanStyle(color = cmtColor), s, i); continue
+                    addStyle(SpanStyle(color = cmtColor, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic), s, i)
+                    continue
                 }
+
+                // Block comments
                 if (slashComment && ch == '/' && i + 1 < n && code[i + 1] == '*') {
                     val s = i; val e = code.indexOf("*/", i + 2)
                     i = if (e == -1) n else e + 2
-                    addStyle(SpanStyle(color = cmtColor), s, i); continue
+                    addStyle(SpanStyle(color = cmtColor, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic), s, i)
+                    continue
                 }
+
+                // HTML comments, tags, attributes, attribute values
                 if (lang == CodeLanguage.HTML && ch == '<') {
                     if (code.startsWith("<!--", i)) {
                         val e = code.indexOf("-->", i + 4)
                         val stop = if (e == -1) n else e + 3
-                        addStyle(SpanStyle(color = cmtColor), i, stop); i = stop; continue
+                        addStyle(SpanStyle(color = cmtColor, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic), i, stop)
+                        i = stop; continue
                     }
                     val s = i; i++
                     if (i < n && code[i] == '/') i++
                     while (i < n && (code[i].isLetterOrDigit() || code[i] == '-' || code[i] == '!')) i++
-                    addStyle(SpanStyle(color = tagColor, fontWeight = FontWeight.SemiBold), s, i); continue
+                    addStyle(SpanStyle(color = tagColor, fontWeight = FontWeight.SemiBold), s, i)
+                    // Parse attributes inside tag
+                    while (i < n && code[i] != '>') {
+                        if (code[i] == '"' || code[i] == '\'') {
+                            val q = code[i]; val vs = i; i++
+                            while (i < n && code[i] != q) i++
+                            if (i < n) i++
+                            addStyle(SpanStyle(color = strColor), vs, i)
+                        } else if (code[i].isLetter() || code[i] == '-' || code[i] == ':') {
+                            val as_ = i
+                            while (i < n && (code[i].isLetterOrDigit() || code[i] == '-' || code[i] == ':' || code[i] == '_')) i++
+                            addStyle(SpanStyle(color = attrColor), as_, i)
+                        } else {
+                            i++
+                        }
+                    }
+                    if (i < n && code[i] == '>') {
+                        addStyle(SpanStyle(color = tagColor), i, i + 1)
+                        i++
+                    }
+                    continue
                 }
-                if (((lang == CodeLanguage.C || lang == CodeLanguage.CPP) && ch == '#') || ch == '@') {
+
+                // C/C++ preprocessor directives (#include <stdio.h>, #define ...)
+                if ((lang == CodeLanguage.C || lang == CodeLanguage.CPP) && ch == '#') {
                     val s = i; i++
                     while (i < n && (code[i].isLetterOrDigit() || code[i] == '_')) i++
-                    addStyle(SpanStyle(color = dirColor, fontWeight = FontWeight.Medium), s, i); continue
+                    val directive = code.substring(s, i)
+                    addStyle(SpanStyle(color = dirColor, fontWeight = FontWeight.SemiBold), s, i)
+                    if (directive == "#include") {
+                        while (i < n && (code[i] == ' ' || code[i] == '\t')) i++
+                        if (i < n && (code[i] == '<' || code[i] == '"')) {
+                            val close = if (code[i] == '<') '>' else '"'
+                            val hs = i; i++
+                            while (i < n && code[i] != close && code[i] != '\n') i++
+                            if (i < n && code[i] == close) i++
+                            addStyle(SpanStyle(color = strColor), hs, i)
+                        }
+                    }
+                    continue
                 }
+
+                // Decorators / annotations
+                if (ch == '@' && (lang == CodeLanguage.PYTHON || lang == CodeLanguage.JAVA || lang == CodeLanguage.TYPESCRIPT)) {
+                    val s = i; i++
+                    while (i < n && (code[i].isLetterOrDigit() || code[i] == '_' || code[i] == '.')) i++
+                    addStyle(SpanStyle(color = dirColor, fontWeight = FontWeight.Medium), s, i)
+                    continue
+                }
+
+                // Python triple-quoted strings (""" / ''')
+                if (lang == CodeLanguage.PYTHON &&
+                    (code.startsWith("\"\"\"", i) || code.startsWith("'''", i))
+                ) {
+                    val delim = code.substring(i, i + 3)
+                    val s = i; i += 3
+                    val end = code.indexOf(delim, i)
+                    i = if (end == -1) n else end + 3
+                    addStyle(SpanStyle(color = strColor), s, i)
+                    continue
+                }
+
+                // Strings (with optional Python r/f/b prefix)
+                val pyStrPrefix = lang == CodeLanguage.PYTHON && ch in "rRfFbBuU" &&
+                    i + 1 < n && (code[i + 1] == '"' || code[i + 1] == '\'') &&
+                    (i == 0 || (!code[i - 1].isLetterOrDigit() && code[i - 1] != '_'))
+                if (pyStrPrefix) {
+                    val s = i; i++
+                    val q = code[i]
+                    if (code.startsWith("$q$q$q", i)) {
+                        i += 3
+                        val end = code.indexOf("$q$q$q", i)
+                        i = if (end == -1) n else end + 3
+                    } else {
+                        i++
+                        while (i < n && code[i] != q && code[i] != '\n') {
+                            if (code[i] == '\\' && i + 1 < n) i += 2 else i++
+                        }
+                        if (i < n && code[i] == q) i++
+                    }
+                    addStyle(SpanStyle(color = strColor), s, i)
+                    continue
+                }
+
                 if (ch == '"' || ch == '\'' || ((lang == CodeLanguage.JAVASCRIPT || lang == CodeLanguage.TYPESCRIPT) && ch == '`')) {
                     val q = ch; val s = i; i++
-                    while (i < n && code[i] != q) { if (code[i] == '\\' && i + 1 < n) i += 2 else i++ }
-                    if (i < n) i++
-                    addStyle(SpanStyle(color = strColor), s, i); continue
+                    val allowMultiline = (q == '`')
+                    while (i < n && code[i] != q && (allowMultiline || code[i] != '\n')) {
+                        if (code[i] == '\\' && i + 1 < n) i += 2 else i++
+                    }
+                    if (i < n && code[i] == q) i++
+                    addStyle(SpanStyle(color = strColor), s, i)
+                    continue
                 }
+
+                // Numbers (decimal, hex, binary, octal, floats, suffixes)
                 if (ch.isDigit() && (i == 0 || (!code[i - 1].isLetterOrDigit() && code[i - 1] != '_'))) {
                     val s = i; i++
-                    while (i < n && (code[i].isLetterOrDigit() || code[i] == '.')) i++
-                    addStyle(SpanStyle(color = numColor), s, i); continue
+                    while (i < n && (code[i].isLetterOrDigit() || code[i] == '.' || code[i] == '_')) i++
+                    addStyle(SpanStyle(color = numColor), s, i)
+                    continue
                 }
+
+                // Identifiers, keywords, types, function calls
                 if (ch.isLetter() || ch == '_') {
                     val s = i; i++
                     while (i < n && (code[i].isLetterOrDigit() || code[i] == '_')) i++
                     val w = code.substring(s, i)
-                    if (w in kwSet || (isSql && w.uppercase() in kwSet)) {
-                        addStyle(SpanStyle(color = kwColor, fontWeight = FontWeight.SemiBold), s, i)
+                    val isRustMacro = lang == CodeLanguage.RUST && i < n && code[i] == '!'
+                    if (isRustMacro) i++
+                    var j = i
+                    while (j < n && code[j] == ' ') j++
+                    val isCall = j < n && code[j] == '('
+
+                    when {
+                        w in kwSet || (isSql && w.uppercase() in kwSet) ->
+                            addStyle(SpanStyle(color = kwColor, fontWeight = FontWeight.SemiBold), s, i)
+                        w in typeSet || (isSql && w.uppercase() in typeSet) ->
+                            addStyle(SpanStyle(color = typeColor), s, i)
+                        isCall || isRustMacro ->
+                            addStyle(SpanStyle(color = fnColor), s, i)
                     }
                     continue
                 }
+
+                // JSON keys styling
+                if (ch in "=+-*/%&|^!<>?:") {
+                    addStyle(SpanStyle(color = opColor), i, i + 1)
+                }
                 i++
+            }
+
+            // Matching bracket pair highlight (VS Code style)
+            if (cursorOffset in 0..n) {
+                val match = CodeEditorEngine.findMatchingBracket(code, cursorOffset)
+                if (match != null) {
+                    val (a, b) = match
+                    if (a in 0 until n) {
+                        val bg = if (b >= 0) bracketBg else badBracketBg
+                        addStyle(SpanStyle(background = bg, fontWeight = FontWeight.Bold), a, a + 1)
+                    }
+                    if (b in 0 until n) {
+                        addStyle(SpanStyle(background = bracketBg, fontWeight = FontWeight.Bold), b, b + 1)
+                    }
+                }
             }
         }
     }

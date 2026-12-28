@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="assets/app-icon.png" width="96" alt="Code Race icon" />
+  <img src="assets/app-icon.png" width="96" alt="Day Coder icon" />
 </p>
 
-<h1 align="center">Code Race</h1>
+<h1 align="center">Day Coder</h1>
 
 <p align="center">
-  <strong>Fast Dual-Mode Android IDE &amp; Interactive Code Runner</strong><br/>
-  Offline native ARM64 TinyCC + 1,189 Bionic C/POSIX headers · Online GCC / OpenJDK / Python / Go / Rust · VS Code-style terminal
+  <strong>VS Code-Style Dual-Mode Android IDE &amp; Interactive Code Runner</strong><br/>
+  Smart auto-indent &amp; bracket pairing · Enhanced syntax highlighting · Offline native ARM64 TinyCC · Online GCC / OpenJDK / Python / Go / Rust · Unified interactive terminal
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@
 
 ## Download &amp; Install
 
-1. Open the [**Latest Release (`v3.0.2`)**](https://github.com/RaceAnime/code-studio/releases/latest).
+1. Open the [**Latest Release (`v3.1.0`)**](https://github.com/RaceAnime/code-studio/releases/latest).
 2. Download **`CodeStudio-release.apk`** (`arm64-v8a`, Android 8.0 / API 26+).
 3. Open the APK to install (`com.codestudio.app`).
 4. *(Optional)* Verify integrity against **`SHA256SUMS`** attached to the release.
@@ -33,6 +33,11 @@
 
 ## Key Features
 
+- **VS Code-Style Code Editor:**
+  - Smart **auto-indentation on Enter** (expands `{|}`, `(|)`, `[|]` blocks cleanly, auto-indents after `{` / `:`, auto-dedents closing `}`, `)`, `]`).
+  - **Auto-closing brackets &amp; quotes**, over-type skip, and empty-pair Backspace delete.
+  - Upgraded **VS Code Dark+ syntax highlighter** (keywords, types, function calls, Python triple-quoted &amp; f/r-strings, C/C++ `#include <header>` directives, full HTML tag/attribute/value coloring, comments, numbers, matching bracket pair highlights, and active-line highlight).
+  - Open **file tabs bar**, auto-width **line number gutter** with active-line highlight, **Undo/Redo**, **Indent/Outdent**, **Comment Toggle**, **Format/Auto-Indent**, **Find &amp; Replace**, **Word Wrap toggle**, and **Ln/Col status bar**.
 - **Offline Native C Compiler (`TinyCC / libtcc.so`):** Compiles and executes real ARM64 C code directly on-device with **1,189 bundled Android NDK Bionic C/POSIX headers** — full `stdio.h`, `stdlib.h`, `string.h`, `math.h`, `ctype.h`, `limits.h`, and more with zero internet connection.
 - **Dual-Mode Execution (12 Languages):** Run **Offline** interactively on your device or switch to **Online native compilers** (GCC 13, G++, OpenJDK 21, CPython 3.13, Go, Rust via Wandbox) when you want full desktop standard libraries.
 - **VS Code-Style Unified Interactive Terminal:** Output and live `stdin` input live inside **one single terminal panel** — handles multiple sequential `scanf`, `cin`, `Scanner`, and `input()` prompts naturally without juggling separate tabs.

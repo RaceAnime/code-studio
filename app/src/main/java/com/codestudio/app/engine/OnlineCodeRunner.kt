@@ -16,7 +16,7 @@ data class UpdateCheckResult(
 
 /**
  * Online Multi-Language Compiler Client powered by Wandbox (zero API key needed)
- * + GitHub Releases update checker for Code Race.
+ * + GitHub Releases update checker for Day Coder.
  */
 object OnlineCodeRunner {
     private const val ENDPOINT = "https://wandbox.org/api/compile.json"
@@ -52,7 +52,7 @@ object OnlineCodeRunner {
                 readTimeout = 20000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                setRequestProperty("User-Agent", "CodeRaceAndroid/2.0")
+                setRequestProperty("User-Agent", "DayCoderAndroid/3.1")
             }
             conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
 
@@ -108,7 +108,7 @@ object OnlineCodeRunner {
                 connectTimeout = 8000
                 readTimeout = 10000
                 setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "CodeRaceAndroid/2.0")
+                setRequestProperty("User-Agent", "DayCoderAndroid/3.1")
             }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream

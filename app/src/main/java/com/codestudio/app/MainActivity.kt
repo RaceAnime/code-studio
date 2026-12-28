@@ -60,21 +60,31 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FindReplace
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.FormatAlignLeft
+import androidx.compose.material.icons.rounded.FormatIndentDecrease
+import androidx.compose.material.icons.rounded.FormatIndentIncrease
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Redo
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Undo
+import androidx.compose.material.icons.rounded.WrapText
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -125,6 +135,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
+import com.codestudio.app.engine.CodeEditorEngine
 import com.codestudio.app.engine.CodeFile
 import com.codestudio.app.engine.CodeLanguage
 import com.codestudio.app.engine.CodeRepository
@@ -147,11 +158,14 @@ import java.io.FileOutputStream
 import java.util.concurrent.LinkedBlockingQueue
 
 private val QUICK_SYMBOLS = listOf(
-    "    " to "Tab",
+    "__TAB__" to "Tab",
+    "__OUTDENT__" to "⇤",
     "{" to "{", "}" to "}", "(" to "(", ")" to ")", "[" to "[", "]" to "]",
     ";" to ";", ":" to ":", "=" to "=", "\"" to "\"", "'" to "'",
-    "#" to "#", "_" to "_", "&" to "&", "->" to "->", "<<" to "<<", ">>" to ">>",
-    "&&" to "&&", "||" to "||", "!=" to "!=", "==" to "==", "<=" to "<=", ">=" to ">="
+    "#" to "#", "_" to "_", "&" to "&", "<" to "<", ">" to ">",
+    "->" to "->", "=>" to "=>", "<<" to "<<", ">>" to ">>",
+    "&&" to "&&", "||" to "||", "!=" to "!=", "==" to "==", "<=" to "<=", ">=" to ">=",
+    "++" to "++", "--" to "--"
 )
 
 private class JsConsoleBridge(
@@ -216,7 +230,7 @@ class MainActivity : ComponentActivity() {
             }
 
             MaterialTheme(colorScheme = scheme) {
-                CodeRaceRoot(
+                DayCoderRoot(
                     files = files,
                     darkMode = darkMode,
                     runMode = runMode,
@@ -269,12 +283,12 @@ private fun saveToDownloads(context: Context, name: String, content: String): Bo
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
             put(MediaStore.Downloads.MIME_TYPE, "text/plain")
-            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/CodeRace")
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/DayCoder")
         }
         val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
         context.contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray(Charsets.UTF_8)) }
     } else {
-        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "CodeRace").apply { mkdirs() }
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "DayCoder").apply { mkdirs() }
         File(dir, name).writeText(content, Charsets.UTF_8)
     }
     true
@@ -308,7 +322,7 @@ private fun openUrl(context: Context, url: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun CodeRaceRoot(
+private fun DayCoderRoot(
     files: List<CodeFile>,
     darkMode: Boolean,
     runMode: RunMode,
@@ -342,6 +356,22 @@ private fun CodeRaceRoot(
     val activeFile = files.firstOrNull { it.id == activeId } ?: files.firstOrNull()
     var editorValue by remember(activeFile?.id) { mutableStateOf(TextFieldValue(activeFile?.content.orEmpty())) }
     var activeLang by remember(activeFile?.id) { mutableStateOf(activeFile?.language ?: CodeLanguage.C) }
+
+    // VS Code-like editor states
+    var autoIndent by remember { mutableStateOf(true) }
+    var autoClose by remember { mutableStateOf(true) }
+    var wordWrap by remember { mutableStateOf(false) }
+    var showFind by remember { mutableStateOf(false) }
+    var findQuery by remember { mutableStateOf("") }
+    var replaceQuery by remember { mutableStateOf("") }
+    var findMatchCase by remember { mutableStateOf(false) }
+    var activeMatchIdx by remember { mutableIntStateOf(0) }
+    var undoStack by remember(activeFile?.id) { mutableStateOf(listOf<TextFieldValue>()) }
+    var redoStack by remember(activeFile?.id) { mutableStateOf(listOf<TextFieldValue>()) }
+    val searchMatches = remember(editorValue.text, findQuery, findMatchCase, showFind) {
+        if (showFind && findQuery.isNotEmpty()) CodeEditorEngine.findMatches(editorValue.text, findQuery, findMatchCase)
+        else emptyList()
+    }
 
     // Unified VS Code-style integrated terminal state (NO separate input bar!)
     var committedOutput by remember { mutableStateOf("") }
@@ -639,16 +669,46 @@ private fun CodeRaceRoot(
         }
     }
 
-    fun insertSym(sym: String) {
-        val c = editorValue
-        val s = c.selection.min.coerceIn(0, c.text.length)
-        val e = c.selection.max.coerceIn(s, c.text.length)
-        editorValue = TextFieldValue(c.text.substring(0, s) + sym + c.text.substring(e), TextRange(s + sym.length))
+    fun applyEditorChange(next: TextFieldValue, pushUndo: Boolean = true) {
+        if (pushUndo && next.text != editorValue.text) {
+            undoStack = (undoStack + editorValue).takeLast(60)
+            redoStack = emptyList()
+        }
+        editorValue = next
     }
 
-    val highlighter = remember(activeLang, darkMode) {
+    fun insertSym(sym: String) {
+        when (sym) {
+            "__TAB__" -> applyEditorChange(CodeEditorEngine.insertTab(editorValue))
+            "__OUTDENT__" -> applyEditorChange(CodeEditorEngine.outdent(editorValue))
+            else -> {
+                val c = editorValue
+                val s = c.selection.min.coerceIn(0, c.text.length)
+                val e = c.selection.max.coerceIn(s, c.text.length)
+                val raw = TextFieldValue(c.text.substring(0, s) + sym + c.text.substring(e), TextRange(s + sym.length))
+                val smart = if (sym.length == 1 && s == e) {
+                    CodeEditorEngine.applySmartEdit(c, raw, activeLang, autoIndent, autoClose)
+                } else raw
+                applyEditorChange(smart)
+            }
+        }
+    }
+
+    val curCursor = editorValue.selection.start
+    val highlighter = remember(activeLang, darkMode, curCursor, searchMatches, activeMatchIdx) {
         VisualTransformation { text ->
-            TransformedText(SyntaxHighlighter.highlight(text.text, activeLang, darkMode), OffsetMapping.Identity)
+            TransformedText(
+                SyntaxHighlighter.highlight(
+                    code = text.text,
+                    lang = activeLang,
+                    isDark = darkMode,
+                    cursorOffset = curCursor,
+                    highlightActiveLine = true,
+                    searchMatches = searchMatches,
+                    activeMatchIdx = activeMatchIdx
+                ),
+                OffsetMapping.Identity
+            )
         }
     }
 
@@ -710,7 +770,7 @@ private fun CodeRaceRoot(
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f).clickable { showFiles = true }) {
                     Text(
-                        "Code Race",
+                        "Day Coder",
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
                         color = ink,
@@ -731,7 +791,7 @@ private fun CodeRaceRoot(
                     persist()
                     activeFile?.let {
                         val ok = saveToDownloads(context, it.name, editorValue.text)
-                        Toast.makeText(context, if (ok) "Saved to Downloads/CodeRace" else "Save failed", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, if (ok) "Saved to Downloads/DayCoder" else "Save failed", Toast.LENGTH_SHORT).show()
                     }
                 }) {
                     Icon(Icons.Rounded.Download, "Save", tint = ink, modifier = Modifier.size(20.dp))
@@ -834,49 +894,314 @@ private fun CodeRaceRoot(
 
             Spacer(Modifier.height(8.dp))
 
-            // Code editor panel
+            // VS Code-style open file tabs bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                files.forEach { f ->
+                    val isCur = f.id == activeFile?.id
+                    val tabAccent = runCatching { Color(android.graphics.Color.parseColor(f.language.accentHex)) }.getOrDefault(accent)
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp))
+                            .background(if (isCur) editorBg else cardBg.copy(alpha = 0.7f))
+                            .border(
+                                1.dp,
+                                if (isCur) tabAccent.copy(alpha = 0.55f) else cardBorder,
+                                RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp)
+                            )
+                            .clickable {
+                                if (!isCur) {
+                                    persist()
+                                    activeId = f.id
+                                    editorValue = TextFieldValue(f.content)
+                                    activeLang = f.language
+                                    showHtmlPreview = f.language == CodeLanguage.HTML
+                                }
+                            }
+                    ) {
+                        if (isCur) {
+                            Box(modifier = Modifier.fillMaxWidth().height(2.dp).background(tabAccent))
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(tabAccent))
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                f.name,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = if (isCur) FontWeight.Bold else FontWeight.Normal,
+                                color = if (isCur) ink else muted,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(cardBg)
+                        .border(0.5.dp, cardBorder, RoundedCornerShape(8.dp))
+                        .clickable {
+                            newLang = activeLang
+                            newName = "program.${activeLang.ext}"
+                            showNew = true
+                        }
+                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                ) {
+                    Icon(Icons.Rounded.Add, "New file", tint = accent, modifier = Modifier.size(14.dp))
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
+
+            // Code editor panel (VS Code-style toolbar, find bar, auto-gutter, syntax highlight, status bar)
             val lineCount = editorValue.text.count { it == '\n' } + 1
+            val (curLine, curCol) = CodeEditorEngine.cursorLineCol(editorValue.text, editorValue.selection.start)
+            val gutterWidth = (18 + lineCount.toString().length * 9).dp
             val vScroll = rememberScrollState()
             val hScroll = rememberScrollState()
             Box(
                 modifier = Modifier
-                    .weight(0.55f)
+                    .weight(0.56f)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(editorBg)
-                    .border(1.dp, cardBorder, RoundedCornerShape(18.dp))
+                    .border(1.dp, cardBorder, RoundedCornerShape(16.dp))
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
+                    // VS Code-style action toolbar
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(gutterBg)
+                            .border(0.5.dp, cardBorder)
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        val toolTint = ink.copy(alpha = 0.85f)
+                        IconButton(
+                            onClick = {
+                                if (undoStack.isNotEmpty()) {
+                                    redoStack = (redoStack + editorValue).takeLast(60)
+                                    editorValue = undoStack.last()
+                                    undoStack = undoStack.dropLast(1)
+                                }
+                            },
+                            enabled = undoStack.isNotEmpty(),
+                            modifier = Modifier.size(30.dp)
+                        ) { Icon(Icons.Rounded.Undo, "Undo", tint = if (undoStack.isNotEmpty()) toolTint else muted.copy(alpha = 0.35f), modifier = Modifier.size(16.dp)) }
+
+                        IconButton(
+                            onClick = {
+                                if (redoStack.isNotEmpty()) {
+                                    undoStack = (undoStack + editorValue).takeLast(60)
+                                    editorValue = redoStack.last()
+                                    redoStack = redoStack.dropLast(1)
+                                }
+                            },
+                            enabled = redoStack.isNotEmpty(),
+                            modifier = Modifier.size(30.dp)
+                        ) { Icon(Icons.Rounded.Redo, "Redo", tint = if (redoStack.isNotEmpty()) toolTint else muted.copy(alpha = 0.35f), modifier = Modifier.size(16.dp)) }
+
+                        IconButton(
+                            onClick = { applyEditorChange(CodeEditorEngine.outdent(editorValue)) },
+                            modifier = Modifier.size(30.dp)
+                        ) { Icon(Icons.Rounded.FormatIndentDecrease, "Outdent", tint = toolTint, modifier = Modifier.size(16.dp)) }
+
+                        IconButton(
+                            onClick = { applyEditorChange(CodeEditorEngine.insertTab(editorValue)) },
+                            modifier = Modifier.size(30.dp)
+                        ) { Icon(Icons.Rounded.FormatIndentIncrease, "Indent", tint = toolTint, modifier = Modifier.size(16.dp)) }
+
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { applyEditorChange(CodeEditorEngine.toggleComment(editorValue, activeLang)) }
+                                .padding(horizontal = 7.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                if (activeLang == CodeLanguage.PYTHON || activeLang == CodeLanguage.BASH) "#" else if (activeLang == CodeLanguage.SQL) "--" else "//",
+                                fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = accent
+                            )
+                        }
+
+                        IconButton(
+                            onClick = {
+                                val formatted = CodeEditorEngine.formatCode(editorValue.text, activeLang)
+                                if (formatted != editorValue.text) {
+                                    applyEditorChange(TextFieldValue(formatted, TextRange(editorValue.selection.start.coerceAtMost(formatted.length))))
+                                    Toast.makeText(context, "Formatted", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier.size(30.dp)
+                        ) { Icon(Icons.Rounded.FormatAlignLeft, "Format", tint = accent, modifier = Modifier.size(16.dp)) }
+
+                        IconButton(
+                            onClick = { showFind = !showFind },
+                            modifier = Modifier.size(30.dp)
+                        ) { Icon(Icons.Rounded.FindReplace, "Find", tint = if (showFind) accent else toolTint, modifier = Modifier.size(16.dp)) }
+
+                        IconButton(
+                            onClick = { wordWrap = !wordWrap },
+                            modifier = Modifier.size(30.dp)
+                        ) { Icon(Icons.Rounded.WrapText, "Word wrap", tint = if (wordWrap) accent else toolTint, modifier = Modifier.size(16.dp)) }
+                    }
+
+                    // Collapsible Find & Replace bar
+                    if (showFind) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(if (darkMode) Color(0xFF0E202E) else Color(0xFFE7F3F7))
+                                .border(0.5.dp, cardBorder)
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                BasicTextField(
+                                    value = findQuery,
+                                    onValueChange = { findQuery = it; activeMatchIdx = 0 },
+                                    singleLine = true,
+                                    textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = ink),
+                                    cursorBrush = SolidColor(accent),
+                                    decorationBox = { inner ->
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(editorBg)
+                                                .border(0.5.dp, cardBorder, RoundedCornerShape(6.dp))
+                                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                        ) {
+                                            if (findQuery.isEmpty()) Text("Find…", fontSize = 11.sp, color = muted)
+                                            inner()
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    if (searchMatches.isEmpty()) "0" else "${(activeMatchIdx % searchMatches.size) + 1}/${searchMatches.size}",
+                                    fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = muted
+                                )
+                                Box(modifier = Modifier.clip(RoundedCornerShape(5.dp)).clickable { findMatchCase = !findMatchCase }.padding(horizontal = 5.dp, vertical = 3.dp)) {
+                                    Text("Aa", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (findMatchCase) accent else muted)
+                                }
+                                Icon(Icons.Rounded.KeyboardArrowUp, "Prev", tint = ink, modifier = Modifier.size(18.dp).clickable {
+                                    if (searchMatches.isNotEmpty()) {
+                                        activeMatchIdx = (activeMatchIdx - 1 + searchMatches.size) % searchMatches.size
+                                        val r = searchMatches[activeMatchIdx]
+                                        editorValue = editorValue.copy(selection = TextRange(r.first, r.last + 1))
+                                    }
+                                })
+                                Icon(Icons.Rounded.KeyboardArrowDown, "Next", tint = ink, modifier = Modifier.size(18.dp).clickable {
+                                    if (searchMatches.isNotEmpty()) {
+                                        activeMatchIdx = (activeMatchIdx + 1) % searchMatches.size
+                                        val r = searchMatches[activeMatchIdx]
+                                        editorValue = editorValue.copy(selection = TextRange(r.first, r.last + 1))
+                                    }
+                                })
+                                Icon(Icons.Rounded.Close, "Close", tint = muted, modifier = Modifier.size(18.dp).clickable { showFind = false })
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                BasicTextField(
+                                    value = replaceQuery,
+                                    onValueChange = { replaceQuery = it },
+                                    singleLine = true,
+                                    textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = ink),
+                                    cursorBrush = SolidColor(accent),
+                                    decorationBox = { inner ->
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(editorBg)
+                                                .border(0.5.dp, cardBorder, RoundedCornerShape(6.dp))
+                                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                        ) {
+                                            if (replaceQuery.isEmpty()) Text("Replace with…", fontSize = 11.sp, color = muted)
+                                            inner()
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    "All",
+                                    fontSize = 11.sp, fontWeight = FontWeight.Bold, color = accent,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(accent.copy(alpha = 0.16f))
+                                        .clickable {
+                                            if (findQuery.isNotEmpty() && searchMatches.isNotEmpty()) {
+                                                val updated = editorValue.text.replace(findQuery, replaceQuery, ignoreCase = !findMatchCase)
+                                                applyEditorChange(TextFieldValue(updated, TextRange(0)))
+                                                Toast.makeText(context, "Replaced ${searchMatches.size}", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Editor surface + auto-width line gutter
                     Row(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(vScroll)) {
                         Column(
-                            modifier = Modifier.width(38.dp).background(gutterBg).padding(vertical = 10.dp, horizontal = 4.dp),
+                            modifier = Modifier.width(gutterWidth).background(gutterBg).padding(vertical = 10.dp, horizontal = 5.dp),
                             horizontalAlignment = Alignment.End
                         ) {
                             for (ln in 1..lineCount) {
+                                val isCurLine = (ln == curLine)
                                 Text(
                                     "$ln",
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = fontSizeSp.sp,
                                     lineHeight = (fontSizeSp + 6).sp,
-                                    color = muted,
+                                    fontWeight = if (isCurLine) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (isCurLine) accent else muted.copy(alpha = 0.72f),
                                     textAlign = TextAlign.End
                                 )
                             }
                         }
-                        Box(modifier = Modifier.weight(1f).horizontalScroll(hScroll).padding(10.dp)) {
+                        Box(
+                            modifier = if (wordWrap) {
+                                Modifier.weight(1f).padding(10.dp)
+                            } else {
+                                Modifier.weight(1f).horizontalScroll(hScroll).padding(10.dp)
+                            }
+                        ) {
                             if (editorValue.text.isEmpty()) {
                                 Text("Write ${activeLang.label} code here…", fontFamily = FontFamily.Monospace, fontSize = fontSizeSp.sp, color = muted)
                             }
                             BasicTextField(
                                 value = editorValue,
-                                onValueChange = { editorValue = it },
+                                onValueChange = { incoming ->
+                                    val next = CodeEditorEngine.applySmartEdit(
+                                        old = editorValue,
+                                        incoming = incoming,
+                                        lang = activeLang,
+                                        autoIndent = autoIndent,
+                                        autoClose = autoClose
+                                    )
+                                    applyEditorChange(next)
+                                },
                                 visualTransformation = highlighter,
                                 textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp + 6).sp, color = ink),
                                 cursorBrush = SolidColor(accent),
-                                modifier = Modifier.widthIn(min = 680.dp)
+                                modifier = if (wordWrap) Modifier.fillMaxWidth() else Modifier.widthIn(min = 760.dp)
                             )
                         }
                     }
+
                     // Quick symbol bar
                     Row(
                         modifier = Modifier
@@ -884,7 +1209,7 @@ private fun CodeRaceRoot(
                             .background(gutterBg)
                             .border(0.5.dp, cardBorder)
                             .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 6.dp, vertical = 5.dp),
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         QUICK_SYMBOLS.forEach { (ins, label) ->
@@ -898,6 +1223,42 @@ private fun CodeRaceRoot(
                             ) {
                                 Text(label, fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = accent)
                             }
+                        }
+                    }
+
+                    // VS Code-style status bar
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(if (darkMode) Color(0xFF0A1F2E) else Color(0xFFE0F2F7))
+                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            "Ln $curLine, Col $curCol  ·  Spaces: 4  ·  UTF-8",
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = muted
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                if (autoIndent && autoClose) "Smart ON" else "Smart OFF",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (autoIndent && autoClose) accent else muted,
+                                modifier = Modifier.clickable {
+                                    val next = !(autoIndent && autoClose)
+                                    autoIndent = next
+                                    autoClose = next
+                                }
+                            )
+                            Text(
+                                activeLang.label,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = ink.copy(alpha = 0.85f)
+                            )
                         }
                     }
                 }
@@ -1134,7 +1495,7 @@ private fun CodeRaceRoot(
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Code Race Settings", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("Day Coder Settings", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text("Version ${BuildConfig.VERSION_NAME}", fontSize = 12.sp, color = muted)
 
                 // Dark Mode
