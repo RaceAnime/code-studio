@@ -24,10 +24,17 @@
 
 ## Download &amp; Install
 
+### Android (`arm64-v8a`, Android 8.0+)
 1. Open the [**Latest Release (`v3.1.2`)**](https://github.com/RaceAnime/day-coder/releases/latest).
-2. Download **`CodeStudio-release.apk`** (`arm64-v8a`, Android 8.0 / API 26+).
-3. Open the APK to install (`com.codestudio.app`).
-4. *(Optional)* Verify integrity against **`SHA256SUMS`** attached to the release.
+2. Download **`CodeStudio-release.apk`** and install (`com.codestudio.app`).
+3. *(Optional)* Verify integrity against **`SHA256SUMS`** attached to the release.
+
+### Windows PC (`AMD64 / x64`, Windows 10/11)
+1. Open the [**Latest Release**](https://github.com/RaceAnime/day-coder/releases/latest).
+2. Download either:
+   - **`DayCoder-x64.msi`** — full Windows Installer (adds Start Menu &amp; Desktop shortcuts + clean uninstall).
+   - **`DayCoder-x64.exe`** — standalone portable executable (~481 KB, zero extra DLLs, run directly).
+3. Runs all 12 languages in **Auto** mode: uses local compilers (`gcc`, `g++`, `python`, `node`, `javac`, `go`, `rustc`, `sqlite3`) if installed on `PATH`, or runs online via Wandbox HTTPS out of the box.
 
 ---
 

@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*"
+           Name="Day Coder"
+           Language="1033"
+           Version="3.2.0.0"
+           Manufacturer="RaceAnime"
+           UpgradeCode="7F4E9A12-3B61-4C8E-9D24-8150ABCE3201">
+
+    <Package InstallerVersion="200"
+             Compressed="yes"
+             InstallScope="perMachine"
+             Description="Day Coder — Independent Dual-Mode IDE for Windows x64"
+             Manufacturer="RaceAnime" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Day Coder is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="DayCoderIcon.ico" SourceFile="daycoder.ico" />
+    <Property Id="ARPPRODUCTICON" Value="DayCoderIcon.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/RaceAnime/day-coder" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="Day Coder">
+          <Component Id="MainExecutable" Guid="A931C4E0-5F12-4A78-B206-1D89F2E43001" Win64="yes">
+            <File Id="DayCoderExe" Name="DayCoder.exe" Source="build/DayCoder-x64.exe" KeyPath="yes" />
+            <Shortcut Id="StartMenuShortcut"
+                      Directory="ApplicationProgramsFolder"
+                      Name="Day Coder"
+                      Description="Day Coder — Dual-Mode IDE &amp; Code Runner"
+                      WorkingDirectory="INSTALLFOLDER"
+                      Icon="DayCoderIcon.ico"
+                      IconIndex="0"
+                      Advertise="yes" />
+            <Shortcut Id="DesktopShortcut"
+                      Directory="DesktopFolder"
+                      Name="Day Coder"
+                      Description="Day Coder — Dual-Mode IDE &amp; Code Runner"
+                      WorkingDirectory="INSTALLFOLDER"
+                      Icon="DayCoderIcon.ico"
+                      IconIndex="0"
+                      Advertise="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ApplicationProgramsFolder" Name="Day Coder">
+          <Component Id="ProgramMenuDir" Guid="B842D5F1-6E23-4B89-C317-2E90A3F54102" Win64="yes">
+            <RemoveFolder Id="RemoveAppProgramsFolder" On="uninstall" />
+            <RegistryValue Root="HKCU" Key="Software\RaceAnime\DayCoder" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+
+      <Directory Id="DesktopFolder" Name="Desktop" />
+    </Directory>
+
+    <Feature Id="ProductFeature" Title="Day Coder" Level="1">
+      <ComponentRef Id="MainExecutable" />
+      <ComponentRef Id="ProgramMenuDir" />
+    </Feature>
+  </Product>
+</Wix>
