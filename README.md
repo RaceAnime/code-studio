@@ -10,11 +10,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/RaceAnime/code-studio/releases/latest">
-    <img src="https://img.shields.io/github/v/release/RaceAnime/code-studio?color=6366F1&label=Release&style=flat-square" alt="Latest Release" />
+  <a href="https://github.com/RaceAnime/day-coder/releases/latest">
+    <img src="https://img.shields.io/github/v/release/RaceAnime/day-coder?color=6366F1&label=Release&style=flat-square" alt="Latest Release" />
   </a>
-  <a href="https://github.com/RaceAnime/code-studio/actions/workflows/build.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/RaceAnime/code-studio/build.yml?branch=main&color=10B981&label=Build&style=flat-square" alt="Build Status" />
+  <a href="https://github.com/RaceAnime/day-coder/actions/workflows/build.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/RaceAnime/day-coder/build.yml?branch=main&color=10B981&label=Build&style=flat-square" alt="Build Status" />
   </a>
   <img src="https://img.shields.io/badge/Android-8.0%2B%20(arm64)-0F172A?style=flat-square&logo=android&logoColor=818CF8" alt="Android 8.0+" />
   <img src="https://img.shields.io/badge/Offline-TinyCC%20ARM64-10B981?style=flat-square" alt="Offline TinyCC ARM64" />
@@ -24,7 +24,7 @@
 
 ## Download &amp; Install
 
-1. Open the [**Latest Release (`v3.1.1`)**](https://github.com/RaceAnime/code-studio/releases/latest).
+1. Open the [**Latest Release (`v3.1.2`)**](https://github.com/RaceAnime/day-coder/releases/latest).
 2. Download **`CodeStudio-release.apk`** (`arm64-v8a`, Android 8.0 / API 26+).
 3. Open the APK to install (`com.codestudio.app`).
 4. *(Optional)* Verify integrity against **`SHA256SUMS`** attached to the release.
@@ -58,8 +58,8 @@
 ## Building from Source
 
 ```bash
-git clone https://github.com/RaceAnime/code-studio.git
-cd code-studio
+git clone https://github.com/RaceAnime/day-coder.git
+cd day-coder
 gradle assembleRelease
 ```
 

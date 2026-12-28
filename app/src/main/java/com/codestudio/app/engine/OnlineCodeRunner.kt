@@ -20,8 +20,8 @@ data class UpdateCheckResult(
  */
 object OnlineCodeRunner {
     private const val ENDPOINT = "https://wandbox.org/api/compile.json"
-    const val GITHUB_REPO_URL = "https://github.com/RaceAnime/code-studio"
-    private const val RELEASES_API = "https://api.github.com/repos/RaceAnime/code-studio/releases/latest"
+    const val GITHUB_REPO_URL = "https://github.com/RaceAnime/day-coder"
+    private const val RELEASES_API = "https://api.github.com/repos/RaceAnime/day-coder/releases/latest"
 
     fun execute(language: CodeLanguage, code: String, stdin: String = ""): CodeRunResult {
         val primary = language.wandboxCompiler

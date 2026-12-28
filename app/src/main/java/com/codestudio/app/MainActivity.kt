@@ -1721,7 +1721,7 @@ private fun DayCoderRoot(
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Open GitHub Repository", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                Text("github.com/RaceAnime/code-studio", fontSize = 11.sp, color = muted)
+                                Text("github.com/RaceAnime/day-coder", fontSize = 11.sp, color = muted)
                             }
                         }
 

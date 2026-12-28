@@ -133,7 +133,7 @@ object NativeCRunner {
             )
         }
 
-        val workDir = File(context.cacheDir, "coderace_run").apply { mkdirs() }
+        val workDir = File(context.cacheDir, "daycoder_run").apply { mkdirs() }
         val srcFile = File(workDir, "main.c")
         srcFile.writeText(code, Charsets.UTF_8)
 
