@@ -110,13 +110,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
@@ -319,7 +330,7 @@ private fun openUrl(context: Context, url: String) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun DayCoderRoot(
@@ -387,6 +398,7 @@ private fun DayCoderRoot(
     var showHtmlPreview by remember { mutableStateOf(false) }
     var htmlPreview by remember { mutableStateOf("") }
 
+    val editorFocus = remember { FocusRequester() }
     val terminalFocus = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     val nativeCAvailable = remember { NativeCRunner.isAvailable(context) }
@@ -1154,7 +1166,19 @@ private fun DayCoderRoot(
                     }
 
                     // Editor surface + auto-width line gutter
-                    Row(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(vScroll)) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                editorFocus.requestFocus()
+                                keyboardController?.show()
+                            }
+                            .verticalScroll(vScroll)
+                    ) {
                         Column(
                             modifier = Modifier.width(gutterWidth).background(gutterBg).padding(vertical = 10.dp, horizontal = 5.dp),
                             horizontalAlignment = Alignment.End
@@ -1197,7 +1221,143 @@ private fun DayCoderRoot(
                                 visualTransformation = highlighter,
                                 textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp + 6).sp, color = ink),
                                 cursorBrush = SolidColor(accent),
-                                modifier = if (wordWrap) Modifier.fillMaxWidth() else Modifier.widthIn(min = 760.dp)
+                                modifier = (if (wordWrap) Modifier.fillMaxWidth() else Modifier.widthIn(min = 760.dp))
+                                    .focusRequester(editorFocus)
+                                    .focusProperties {
+                                        // Trap arrow & Tab focus inside the code editor (tablet hardware keyboard fix)
+                                        up = FocusRequester.Cancel
+                                        down = FocusRequester.Cancel
+                                        left = FocusRequester.Cancel
+                                        right = FocusRequester.Cancel
+                                        next = FocusRequester.Cancel
+                                        previous = FocusRequester.Cancel
+                                    }
+                                    .onPreviewKeyEvent { ev ->
+                                        val k = ev.key
+                                        val ctrl = ev.isCtrlPressed || ev.isMetaPressed
+                                        val shift = ev.isShiftPressed
+                                        val alt = ev.isAltPressed
+                                        val isDown = ev.type == KeyEventType.KeyDown
+                                        val isUp = ev.type == KeyEventType.KeyUp
+
+                                        // Handle arrow keys directly & always consume so neither Compose nor Android View focus jumps out
+                                        if (k == Key.DirectionUp || k == Key.DirectionDown || k == Key.DirectionLeft || k == Key.DirectionRight) {
+                                            if (!ctrl) {
+                                                if (isDown) {
+                                                    val nextVal = when (k) {
+                                                        Key.DirectionLeft -> CodeEditorEngine.moveCursorHorizontal(editorValue, -1, shift)
+                                                        Key.DirectionRight -> CodeEditorEngine.moveCursorHorizontal(editorValue, 1, shift)
+                                                        Key.DirectionUp -> CodeEditorEngine.moveCursorVertical(editorValue, -1, shift)
+                                                        else -> CodeEditorEngine.moveCursorVertical(editorValue, 1, shift)
+                                                    }
+                                                    editorValue = nextVal
+                                                }
+                                                return@onPreviewKeyEvent true
+                                            }
+                                            return@onPreviewKeyEvent false
+                                        }
+
+                                        // Smart Tab / Shift+Tab (never moves focus out of editor)
+                                        if (k == Key.Tab) {
+                                            if (isDown) {
+                                                applyEditorChange(
+                                                    if (shift) CodeEditorEngine.outdent(editorValue)
+                                                    else CodeEditorEngine.insertTab(editorValue)
+                                                )
+                                            }
+                                            return@onPreviewKeyEvent true
+                                        }
+
+                                        // Escape closes Find & Replace bar
+                                        if (k == Key.Escape && showFind) {
+                                            if (isDown) showFind = false
+                                            return@onPreviewKeyEvent true
+                                        }
+
+                                        // F5 runs code
+                                        if (k == Key.F5) {
+                                            if (isDown) execute()
+                                            return@onPreviewKeyEvent true
+                                        }
+
+                                        // Ctrl / Cmd VS Code shortcuts
+                                        if (ctrl) {
+                                            when (k) {
+                                                Key.Z -> {
+                                                    if (isDown) {
+                                                        if (shift) {
+                                                            if (redoStack.isNotEmpty()) {
+                                                                undoStack = (undoStack + editorValue).takeLast(60)
+                                                                editorValue = redoStack.last()
+                                                                redoStack = redoStack.dropLast(1)
+                                                            }
+                                                        } else {
+                                                            if (undoStack.isNotEmpty()) {
+                                                                redoStack = (redoStack + editorValue).takeLast(60)
+                                                                editorValue = undoStack.last()
+                                                                undoStack = undoStack.dropLast(1)
+                                                            }
+                                                        }
+                                                    }
+                                                    return@onPreviewKeyEvent true
+                                                }
+                                                Key.Y -> {
+                                                    if (isDown && redoStack.isNotEmpty()) {
+                                                        undoStack = (undoStack + editorValue).takeLast(60)
+                                                        editorValue = redoStack.last()
+                                                        redoStack = redoStack.dropLast(1)
+                                                    }
+                                                    return@onPreviewKeyEvent true
+                                                }
+                                                Key.Slash -> {
+                                                    if (isDown) applyEditorChange(CodeEditorEngine.toggleComment(editorValue, activeLang))
+                                                    return@onPreviewKeyEvent true
+                                                }
+                                                Key.F -> {
+                                                    if (isDown) showFind = !showFind
+                                                    return@onPreviewKeyEvent true
+                                                }
+                                                Key.S -> {
+                                                    if (isDown) {
+                                                        persist()
+                                                        activeFile?.let {
+                                                            val ok = saveToDownloads(context, it.name, editorValue.text)
+                                                            Toast.makeText(context, if (ok) "Saved to Downloads/DayCoder" else "Save failed", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    }
+                                                    return@onPreviewKeyEvent true
+                                                }
+                                                Key.RightBracket -> {
+                                                    if (isDown) applyEditorChange(CodeEditorEngine.insertTab(editorValue))
+                                                    return@onPreviewKeyEvent true
+                                                }
+                                                Key.LeftBracket -> {
+                                                    if (isDown) applyEditorChange(CodeEditorEngine.outdent(editorValue))
+                                                    return@onPreviewKeyEvent true
+                                                }
+                                                Key.Enter -> {
+                                                    if (isDown) execute()
+                                                    return@onPreviewKeyEvent true
+                                                }
+                                                else -> {}
+                                            }
+                                        }
+
+                                        // Shift+Alt+F formats code
+                                        if (shift && alt && k == Key.F) {
+                                            if (isDown) {
+                                                val formatted = CodeEditorEngine.formatCode(editorValue.text, activeLang)
+                                                if (formatted != editorValue.text) {
+                                                    applyEditorChange(TextFieldValue(formatted, TextRange(editorValue.selection.start.coerceAtMost(formatted.length))))
+                                                    Toast.makeText(context, "Formatted", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                            return@onPreviewKeyEvent true
+                                        }
+
+                                        if (isUp && (k == Key.Tab || k == Key.F5)) return@onPreviewKeyEvent true
+                                        false
+                                    }
                             )
                         }
                     }
@@ -1475,6 +1635,32 @@ private fun DayCoderRoot(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .focusRequester(terminalFocus)
+                                    .focusProperties {
+                                        up = FocusRequester.Cancel
+                                        down = FocusRequester.Cancel
+                                        left = FocusRequester.Cancel
+                                        right = FocusRequester.Cancel
+                                        next = FocusRequester.Cancel
+                                        previous = FocusRequester.Cancel
+                                    }
+                                    .onPreviewKeyEvent { ev ->
+                                        val k = ev.key
+                                        if (k == Key.DirectionUp || k == Key.DirectionDown || k == Key.DirectionLeft || k == Key.DirectionRight) {
+                                            if (ev.type == KeyEventType.KeyDown) {
+                                                val shift = ev.isShiftPressed
+                                                val cur = TextFieldValue(combined, displaySelection)
+                                                val nextVal = when (k) {
+                                                    Key.DirectionLeft -> CodeEditorEngine.moveCursorHorizontal(cur, -1, shift)
+                                                    Key.DirectionRight -> CodeEditorEngine.moveCursorHorizontal(cur, 1, shift)
+                                                    Key.DirectionUp -> CodeEditorEngine.moveCursorVertical(cur, -1, shift)
+                                                    else -> CodeEditorEngine.moveCursorVertical(cur, 1, shift)
+                                                }
+                                                terminalSelection = nextVal.selection
+                                            }
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        false
+                                    }
                             )
                         }
                     }

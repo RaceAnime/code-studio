@@ -395,6 +395,37 @@ object CodeEditorEngine {
         return line to (safe - lastNl)
     }
 
+    fun moveCursorHorizontal(value: TextFieldValue, delta: Int, extendSelection: Boolean): TextFieldValue {
+        val text = value.text
+        val sel = value.selection
+        val target = if (!extendSelection && !sel.collapsed) {
+            if (delta < 0) sel.min else sel.max
+        } else {
+            (sel.end + delta).coerceIn(0, text.length)
+        }
+        return value.copy(selection = if (extendSelection) TextRange(sel.start, target) else TextRange(target))
+    }
+
+    fun moveCursorVertical(value: TextFieldValue, deltaLines: Int, extendSelection: Boolean): TextFieldValue {
+        val text = value.text
+        val sel = value.selection
+        val cur = sel.end.coerceIn(0, text.length)
+        val (line1Based, col1Based) = cursorLineCol(text, cur)
+        val lines = text.split('\n')
+        val targetLineIdx = (line1Based - 1 + deltaLines).coerceIn(0, (lines.size - 1).coerceAtLeast(0))
+        if (targetLineIdx == line1Based - 1) {
+            val edge = if (deltaLines < 0) 0 else text.length
+            return value.copy(selection = if (extendSelection) TextRange(sel.start, edge) else TextRange(edge))
+        }
+        var offset = 0
+        for (i in 0 until targetLineIdx) {
+            offset += lines[i].length + 1
+        }
+        val targetCol = (col1Based - 1).coerceIn(0, lines[targetLineIdx].length)
+        val target = (offset + targetCol).coerceIn(0, text.length)
+        return value.copy(selection = if (extendSelection) TextRange(sel.start, target) else TextRange(target))
+    }
+
     fun findMatches(text: String, query: String, matchCase: Boolean): List<IntRange> {
         if (query.isEmpty()) return emptyList()
         val results = mutableListOf<IntRange>()

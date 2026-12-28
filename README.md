@@ -24,7 +24,7 @@
 
 ## Download &amp; Install
 
-1. Open the [**Latest Release (`v3.1.0`)**](https://github.com/RaceAnime/code-studio/releases/latest).
+1. Open the [**Latest Release (`v3.1.1`)**](https://github.com/RaceAnime/code-studio/releases/latest).
 2. Download **`CodeStudio-release.apk`** (`arm64-v8a`, Android 8.0 / API 26+).
 3. Open the APK to install (`com.codestudio.app`).
 4. *(Optional)* Verify integrity against **`SHA256SUMS`** attached to the release.
@@ -38,6 +38,7 @@
   - **Auto-closing brackets &amp; quotes**, over-type skip, and empty-pair Backspace delete.
   - Upgraded **VS Code Dark+ syntax highlighter** (keywords, types, function calls, Python triple-quoted &amp; f/r-strings, C/C++ `#include <header>` directives, full HTML tag/attribute/value coloring, comments, numbers, matching bracket pair highlights, and active-line highlight).
   - Open **file tabs bar**, auto-width **line number gutter** with active-line highlight, **Undo/Redo**, **Indent/Outdent**, **Comment Toggle**, **Format/Auto-Indent**, **Find &amp; Replace**, **Word Wrap toggle**, and **Ln/Col status bar**.
+  - **Tablet Hardware Keyboard Support:** Arrow keys &amp; `Tab`/`Shift+Tab` stay trapped inside the editor (no accidental focus jumps!), plus VS Code shortcuts (`Ctrl+Z`/`Y`, `Ctrl+/`, `Ctrl+F`, `Ctrl+S`, `Ctrl+]`/`[`, `Ctrl+Enter`/`F5` to run, `Shift+Alt+F` to format, `Esc`).
 - **Offline Native C Compiler (`TinyCC / libtcc.so`):** Compiles and executes real ARM64 C code directly on-device with **1,189 bundled Android NDK Bionic C/POSIX headers** — full `stdio.h`, `stdlib.h`, `string.h`, `math.h`, `ctype.h`, `limits.h`, and more with zero internet connection.
 - **Dual-Mode Execution (12 Languages):** Run **Offline** interactively on your device or switch to **Online native compilers** (GCC 13, G++, OpenJDK 21, CPython 3.13, Go, Rust via Wandbox) when you want full desktop standard libraries.
 - **VS Code-Style Unified Interactive Terminal:** Output and live `stdin` input live inside **one single terminal panel** — handles multiple sequential `scanf`, `cin`, `Scanner`, and `input()` prompts naturally without juggling separate tabs.
