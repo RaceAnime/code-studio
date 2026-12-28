@@ -368,7 +368,7 @@ private fun DayCoderRoot(
     var editorValue by remember(activeFile?.id) { mutableStateOf(TextFieldValue(activeFile?.content.orEmpty())) }
     var activeLang by remember(activeFile?.id) { mutableStateOf(activeFile?.language ?: CodeLanguage.C) }
 
-    // VS Code-like editor states
+    // Smart editor states
     var autoIndent by remember { mutableStateOf(true) }
     var autoClose by remember { mutableStateOf(true) }
     var wordWrap by remember { mutableStateOf(false) }
@@ -384,7 +384,7 @@ private fun DayCoderRoot(
         else emptyList()
     }
 
-    // Unified VS Code-style integrated terminal state (NO separate input bar!)
+    // Unified integrated terminal state (NO separate input bar!)
     var committedOutput by remember { mutableStateOf("") }
     var pendingInput by remember { mutableStateOf("") }
     var terminalSelection by remember { mutableStateOf(TextRange.Zero) }
@@ -906,7 +906,7 @@ private fun DayCoderRoot(
 
             Spacer(Modifier.height(8.dp))
 
-            // VS Code-style open file tabs bar
+            // Open file tabs bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -974,7 +974,7 @@ private fun DayCoderRoot(
 
             Spacer(Modifier.height(4.dp))
 
-            // Code editor panel (VS Code-style toolbar, find bar, auto-gutter, syntax highlight, status bar)
+            // Code editor panel (toolbar, find bar, auto-gutter, syntax highlight, status bar)
             val lineCount = editorValue.text.count { it == '\n' } + 1
             val (curLine, curCol) = CodeEditorEngine.cursorLineCol(editorValue.text, editorValue.selection.start)
             val gutterWidth = (18 + lineCount.toString().length * 9).dp
@@ -989,7 +989,7 @@ private fun DayCoderRoot(
                     .border(1.dp, cardBorder, RoundedCornerShape(16.dp))
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    // VS Code-style action toolbar
+                    // Editor action toolbar
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -1280,7 +1280,7 @@ private fun DayCoderRoot(
                                             return@onPreviewKeyEvent true
                                         }
 
-                                        // Ctrl / Cmd VS Code shortcuts
+                                        // Ctrl / Cmd keyboard shortcuts
                                         if (ctrl) {
                                             when (k) {
                                                 Key.Z -> {
@@ -1386,7 +1386,7 @@ private fun DayCoderRoot(
                         }
                     }
 
-                    // VS Code-style status bar
+                    // Editor status bar
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1426,7 +1426,7 @@ private fun DayCoderRoot(
 
             Spacer(Modifier.height(8.dp))
 
-            // VS CODE-STYLE INTEGRATED TERMINAL (single surface — type right after the prompt & press Enter!)
+            // INTEGRATED TERMINAL (single surface — type right after the prompt & press Enter!)
             val termBg = if (darkMode) Color(0xFF07131C) else Color(0xFFF6FBFD)
             val termVisualTransform = remember(errRanges, darkMode, accent) {
                 VisualTransformation { text ->
@@ -1457,7 +1457,7 @@ private fun DayCoderRoot(
                     )
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    // Compact VS Code-style header bar
+                    // Compact terminal header bar
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1535,7 +1535,7 @@ private fun DayCoderRoot(
                             modifier = Modifier.weight(1f).fillMaxWidth()
                         )
                     } else {
-                        // Single unified interactive VS Code-style terminal surface
+                        // Single unified interactive terminal surface
                         val combined = committedOutput + pendingInput
                         val displaySelection = TextRange(
                             terminalSelection.start.coerceIn(0, combined.length),

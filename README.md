@@ -5,7 +5,7 @@
 <h1 align="center">Day Coder</h1>
 
 <p align="center">
-  <strong>VS Code-Style Dual-Mode Android IDE &amp; Interactive Code Runner</strong><br/>
+  <strong>Independent Dual-Mode Android IDE &amp; Interactive Code Runner</strong><br/>
   Smart auto-indent &amp; bracket pairing · Enhanced syntax highlighting · Offline native ARM64 TinyCC · Online GCC / OpenJDK / Python / Go / Rust · Unified interactive terminal
 </p>
 
@@ -33,15 +33,15 @@
 
 ## Key Features
 
-- **VS Code-Style Code Editor:**
+- **Smart Code Editor:**
   - Smart **auto-indentation on Enter** (expands `{|}`, `(|)`, `[|]` blocks cleanly, auto-indents after `{` / `:`, auto-dedents closing `}`, `)`, `]`).
   - **Auto-closing brackets &amp; quotes**, over-type skip, and empty-pair Backspace delete.
-  - Upgraded **VS Code Dark+ syntax highlighter** (keywords, types, function calls, Python triple-quoted &amp; f/r-strings, C/C++ `#include <header>` directives, full HTML tag/attribute/value coloring, comments, numbers, matching bracket pair highlights, and active-line highlight).
+  - Upgraded **dark syntax highlighter** (keywords, types, function calls, Python triple-quoted &amp; f/r-strings, C/C++ `#include <header>` directives, full HTML tag/attribute/value coloring, comments, numbers, matching bracket pair highlights, and active-line highlight).
   - Open **file tabs bar**, auto-width **line number gutter** with active-line highlight, **Undo/Redo**, **Indent/Outdent**, **Comment Toggle**, **Format/Auto-Indent**, **Find &amp; Replace**, **Word Wrap toggle**, and **Ln/Col status bar**.
-  - **Tablet Hardware Keyboard Support:** Arrow keys &amp; `Tab`/`Shift+Tab` stay trapped inside the editor (no accidental focus jumps!), plus VS Code shortcuts (`Ctrl+Z`/`Y`, `Ctrl+/`, `Ctrl+F`, `Ctrl+S`, `Ctrl+]`/`[`, `Ctrl+Enter`/`F5` to run, `Shift+Alt+F` to format, `Esc`).
+  - **Tablet Hardware Keyboard Support:** Arrow keys &amp; `Tab`/`Shift+Tab` stay trapped inside the editor (no accidental focus jumps!), plus keyboard shortcuts (`Ctrl+Z`/`Y`, `Ctrl+/`, `Ctrl+F`, `Ctrl+S`, `Ctrl+]`/`[`, `Ctrl+Enter`/`F5` to run, `Shift+Alt+F` to format, `Esc`).
 - **Offline Native C Compiler (`TinyCC / libtcc.so`):** Compiles and executes real ARM64 C code directly on-device with **1,189 bundled Android NDK Bionic C/POSIX headers** — full `stdio.h`, `stdlib.h`, `string.h`, `math.h`, `ctype.h`, `limits.h`, and more with zero internet connection.
 - **Dual-Mode Execution (12 Languages):** Run **Offline** interactively on your device or switch to **Online native compilers** (GCC 13, G++, OpenJDK 21, CPython 3.13, Go, Rust via Wandbox) when you want full desktop standard libraries.
-- **VS Code-Style Unified Interactive Terminal:** Output and live `stdin` input live inside **one single terminal panel** — handles multiple sequential `scanf`, `cin`, `Scanner`, and `input()` prompts naturally without juggling separate tabs.
+- **Unified Interactive Terminal:** Output and live `stdin` input live inside **one single terminal panel** — handles multiple sequential `scanf`, `cin`, `Scanner`, and `input()` prompts naturally without juggling separate tabs.
 - **Developer Comforts:** Dark/Light mode toggle, adjustable editor font size, syntax-friendly monospace editor, quick sample templates, **Open GitHub Repository**, and in-app **Check for Updates**.
 
 ---

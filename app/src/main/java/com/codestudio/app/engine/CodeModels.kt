@@ -435,7 +435,7 @@ object SyntaxHighlighter {
             append(code)
             val n = code.length
 
-            // Current line subtle highlight (VS Code style)
+            // Current line subtle highlight
             if (highlightActiveLine && cursorOffset in 0..n && n > 0) {
                 val range = CodeEditorEngine.currentLineRange(code, cursorOffset)
                 if (range.last > range.first) {
@@ -617,7 +617,7 @@ object SyntaxHighlighter {
                 i++
             }
 
-            // Matching bracket pair highlight (VS Code style)
+            // Matching bracket pair highlight
             if (cursorOffset in 0..n) {
                 val match = CodeEditorEngine.findMatchingBracket(code, cursorOffset)
                 if (match != null) {

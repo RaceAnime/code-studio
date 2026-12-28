@@ -6,7 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * VS Code-inspired editing engine for Day Coder:
+ * Smart editing engine for Day Coder:
  * - Smart auto-indentation on Enter (including expanding `{|}` blocks)
  * - Auto-closing brackets/quotes, over-type skip, and empty-pair Backspace delete
  * - Auto-dedent on typing closing `}`, `)`, `]`

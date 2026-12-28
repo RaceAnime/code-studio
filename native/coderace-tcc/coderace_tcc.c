@@ -30,7 +30,7 @@ static void join_path(char *dst, size_t cap, const char *base, const char *rel) 
 }
 
 int main(int argc, char **argv) {
-    /* Crucial for VS Code-style interactive terminal: zero buffering! */
+    /* Crucial for interactive terminal: zero buffering! */
     setvbuf(stdin, NULL, _IONBF, 0);
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
