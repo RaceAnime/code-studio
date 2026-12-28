@@ -1,9 +1,10 @@
-/* global LANGUAGES, detectLangId, Terminal, FitAddon, require */
+/* global LANGUAGES, detectLangId, CodeMirror, Terminal, FitAddon */
 (function () {
   const api = window.dayCoder;
-  let editor = null;
+  let cm = null;
   let term = null;
   let fitAddon = null;
+  let fallbackTermEl = null;
   let runtimeStatus = { bundled: {}, local: {} };
   let sidebarMode = 'explorer';
   let openFolderPath = null;
@@ -13,6 +14,7 @@
   let runMode = 'auto';
   let termLineBuf = '';
   let preRunStdinLines = [];
+  let loadingContent = false;
 
   let files = [
     makeStarterFile('c'),
@@ -22,7 +24,13 @@
     makeStarterFile('sql')
   ];
   let activeId = files[0].id;
-  const models = new Map();
+
+  function showErr(msg) {
+    const el = document.getElementById('error-banner');
+    if (el) { el.textContent = msg; el.classList.remove('hidden'); }
+  }
+  window.addEventListener('error', (e) => showErr('Error: ' + (e.message || e.error)));
+  window.addEventListener('unhandledrejection', (e) => showErr('Promise error: ' + (e.reason && e.reason.message || e.reason)));
 
   function uid() {
     return 'f_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
@@ -30,115 +38,270 @@
 
   function makeStarterFile(langId) {
     const lang = LANGUAGES.find(l => l.id === langId) || LANGUAGES[0];
-    return {
-      id: uid(),
-      name: lang.defaultFile,
-      langId: lang.id,
-      path: null,
-      content: lang.template,
-      dirty: false
-    };
+    return { id: uid(), name: lang.defaultFile, langId: lang.id, path: null, content: lang.template, dirty: false };
   }
 
-  function getActive() {
-    return files.find(f => f.id === activeId) || files[0];
+  function getActive() { return files.find(f => f.id === activeId) || files[0]; }
+  function getLang(langId) { return LANGUAGES.find(l => l.id === langId) || LANGUAGES[0]; }
+
+  function cmModeFor(langId) {
+    switch (langId) {
+      case 'c': return 'text/x-csrc';
+      case 'cpp': return 'text/x-c++src';
+      case 'java': return 'text/x-java';
+      case 'python': return 'python';
+      case 'javascript': return 'javascript';
+      case 'typescript': return 'text/typescript';
+      case 'json': return { name: 'javascript', json: true };
+      case 'html': return 'htmlmixed';
+      case 'sql': return 'text/x-sql';
+      case 'go': return 'go';
+      case 'rust': return 'rust';
+      case 'bash': return 'shell';
+      default: return 'text/plain';
+    }
   }
 
-  function getLang(langId) {
-    return LANGUAGES.find(l => l.id === langId) || LANGUAGES[0];
+  function getEditorText() {
+    if (cm) return cm.getValue();
+    return document.getElementById('code-textarea').value;
+  }
+
+  function setEditorText(txt, langId) {
+    loadingContent = true;
+    if (cm) {
+      cm.setOption('mode', cmModeFor(langId));
+      cm.setValue(txt || '');
+      cm.clearHistory();
+      cm.refresh();
+    } else {
+      document.getElementById('code-textarea').value = txt || '';
+    }
+    loadingContent = false;
   }
 
   function persistWorkspace() {
     const f = getActive();
-    if (f && editor && models.has(f.id)) {
-      f.content = models.get(f.id).getValue();
-    }
-    api.saveWorkspace({ files, activeId, fontSize, runMode });
+    if (f) f.content = getEditorText();
+    if (api && api.saveWorkspace) api.saveWorkspace({ files, activeId, fontSize, runMode });
   }
 
-  // ---- Terminal (single unified interactive surface — NO separate input bar!) ----
-  function initTerminal() {
-    term = new Terminal({
-      cursorBlink: true,
-      cursorStyle: 'bar',
-      fontFamily: "Consolas, 'Cascadia Mono', 'Courier New', monospace",
-      fontSize: 13,
-      lineHeight: 1.35,
-      convertEol: true,
-      theme: {
-        background: '#06111a',
-        foreground: '#e6f4f8',
-        cursor: '#22d3ee',
-        selectionBackground: 'rgba(34,211,238,0.28)',
-        black: '#0f172a',
-        red: '#ef4444',
-        green: '#34d399',
-        yellow: '#fbbf24',
-        blue: '#38bdf8',
-        magenta: '#c084fc',
-        cyan: '#22d3ee',
-        white: '#e6f4f8'
-      }
-    });
-    fitAddon = new FitAddon.FitAddon();
-    term.loadAddon(fitAddon);
-    term.open(document.getElementById('xterm-host'));
-    fitAddon.fit();
-
-    term.writeln('\x1b[38;2;34;211;238mDay Coder Unified Terminal\x1b[0m — C (TinyCC), Python 3.12, Node.js, SQLite3 bundled offline.');
-    term.writeln('\x1b[38;2;126;160;174mPress F5 or ▶ Run. Output & live stdin happen right here in one terminal.\x1b[0m\r\n');
-
-    term.onData((data) => {
-      if (data === '\x03') { // Ctrl+C
-        if (running) {
-          term.write('^C\r\n');
-          api.stopRun();
-        } else {
-          termLineBuf = '';
-          term.write('^C\r\n');
+  // ---- CodeMirror 5 Editor (zero workers, zero file:// bugs, 100% reliable typing!) ----
+  function initEditor() {
+    const ta = document.getElementById('code-textarea');
+    try {
+      if (typeof window.CodeMirror !== 'function') throw new Error('CodeMirror missing');
+      cm = CodeMirror.fromTextArea(ta, {
+        theme: 'daycoder',
+        mode: cmModeFor(getActive().langId),
+        lineNumbers: true,
+        styleActiveLine: true,
+        matchBrackets: true,
+        autoCloseBrackets: true,
+        indentUnit: 4,
+        tabSize: 4,
+        indentWithTabs: false,
+        smartIndent: true,
+        electricChars: true,
+        lineWrapping: false,
+        extraKeys: {
+          'Tab': (instance) => {
+            if (instance.somethingSelected()) {
+              instance.indentSelection('add');
+            } else {
+              const cur = instance.getCursor();
+              const spaces = 4 - (cur.ch % 4);
+              instance.replaceSelection(' '.repeat(spaces), 'end');
+            }
+          },
+          'Shift-Tab': (instance) => instance.indentSelection('subtract'),
+          'Ctrl-/': 'toggleComment',
+          'Cmd-/': 'toggleComment',
+          'F5': () => runActiveFile(),
+          'Ctrl-Enter': () => runActiveFile(),
+          'Cmd-Enter': () => runActiveFile(),
+          'Ctrl-S': () => saveActiveFile(),
+          'Cmd-S': () => saveActiveFile(),
+          'Shift-Alt-F': () => formatActiveFile(),
+          'Enter': (instance) => {
+            const cur = instance.getCursor();
+            const line = instance.getLine(cur.line);
+            const before = line.slice(0, cur.ch);
+            const after = line.slice(cur.ch);
+            const b = before.trimEnd().slice(-1);
+            const a = after.trimStart().slice(0, 1);
+            const base = (line.match(/^\s*/) || [''])[0];
+            if ((b === '{' && a === '}') || (b === '(' && a === ')') || (b === '[' && a === ']')) {
+              const mid = base + '    ';
+              instance.replaceSelection('\n' + mid + '\n' + base, 'end');
+              instance.setCursor({ line: cur.line + 1, ch: mid.length });
+            } else {
+              const open = (b === '{' || b === '(' || b === '[' || b === ':');
+              instance.replaceSelection('\n' + base + (open ? '    ' : ''), 'end');
+            }
+          }
         }
+      });
+      cm.on('change', () => {
+        if (loadingContent) return;
+        const f = getActive();
+        if (f && !f.dirty) { f.dirty = true; renderTabs(); }
+        clearTimeout(cm._st);
+        cm._st = setTimeout(() => persistWorkspace(), 600);
+      });
+      cm.on('cursorActivity', () => {
+        const cur = cm.getCursor();
+        document.getElementById('sb-pos').textContent = `Ln ${cur.line + 1}, Col ${cur.ch + 1}`;
+      });
+      document.getElementById('editor-wrap').addEventListener('click', (e) => {
+        if (e.target.id === 'editor-wrap') cm.focus();
+      });
+      applyFontSize();
+    } catch (e) {
+      showErr('Loaded fallback editor: ' + e.message);
+      ta.addEventListener('input', () => {
+        const f = getActive();
+        if (f) { f.content = ta.value; f.dirty = true; }
+      });
+    }
+  }
+
+  function applyFontSize() {
+    document.getElementById('sb-font').textContent = fontSize + 'px';
+    if (cm) {
+      cm.getWrapperElement().style.fontSize = fontSize + 'px';
+      cm.refresh();
+    } else {
+      document.getElementById('code-textarea').style.fontSize = fontSize + 'px';
+    }
+  }
+
+  function formatActiveFile() {
+    if (!cm) return;
+    const f = getActive();
+    if (f && f.langId === 'json') {
+      try {
+        cm.setValue(JSON.stringify(JSON.parse(cm.getValue()), null, 2));
+        return;
+      } catch (e) {
+        termWrite(`\r\n\x1b[38;2;239;68;68mJSON Format Error: ${e.message}\x1b[0m\r\n`);
         return;
       }
-      for (let i = 0; i < data.length; i++) {
-        const ch = data[i];
-        if (ch === '\r' || ch === '\n') {
-          term.write('\r\n');
-          if (running) {
-            api.sendStdin(termLineBuf);
-          } else {
-            preRunStdinLines.push(termLineBuf);
-          }
-          termLineBuf = '';
-        } else if (ch === '\x7f' || ch === '\b') {
-          if (termLineBuf.length > 0) {
-            termLineBuf = termLineBuf.slice(0, -1);
-            term.write('\b \b');
-          }
-        } else if (ch >= ' ') {
-          termLineBuf += ch;
-          term.write(ch);
+    }
+    const total = cm.lineCount();
+    cm.operation(() => {
+      for (let i = 0; i < total; i++) cm.indentLine(i, 'smart');
+    });
+  }
+
+  // ---- Unified Interactive Terminal (single surface — NO separate input box!) ----
+  function termWrite(str) {
+    if (term) {
+      term.write(str);
+    } else if (fallbackTermEl) {
+      fallbackTermEl.value += str.replace(/\x1b\[[0-9;]*m/g, '').replace(/\r\n/g, '\n');
+      fallbackTermEl.scrollTop = fallbackTermEl.scrollHeight;
+    }
+  }
+
+  function termClear() {
+    termLineBuf = '';
+    preRunStdinLines = [];
+    if (term) term.clear();
+    else if (fallbackTermEl) fallbackTermEl.value = '';
+  }
+
+  function initTerminal() {
+    const host = document.getElementById('xterm-host');
+    try {
+      if (typeof window.Terminal !== 'function') throw new Error('xterm missing');
+      term = new Terminal({
+        cursorBlink: true,
+        cursorStyle: 'bar',
+        fontFamily: "Consolas, 'Cascadia Mono', 'Courier New', monospace",
+        fontSize: 13,
+        lineHeight: 1.35,
+        convertEol: true,
+        theme: {
+          background: '#06111a',
+          foreground: '#e6f4f8',
+          cursor: '#22d3ee',
+          selectionBackground: 'rgba(34,211,238,0.28)',
+          black: '#0f172a',
+          red: '#ef4444',
+          green: '#34d399',
+          yellow: '#fbbf24',
+          blue: '#38bdf8',
+          magenta: '#c084fc',
+          cyan: '#22d3ee',
+          white: '#e6f4f8'
         }
+      });
+      if (window.FitAddon && window.FitAddon.FitAddon) {
+        fitAddon = new FitAddon.FitAddon();
+        term.loadAddon(fitAddon);
       }
-    });
+      term.open(host);
+      if (fitAddon) fitAddon.fit();
 
-    api.onTermData(({ text, isError }) => {
-      const normalized = text.replace(/\r?\n/g, '\r\n');
-      if (isError) {
-        term.write('\x1b[38;2;239;68;68m' + normalized + '\x1b[0m');
-      } else {
-        term.write(normalized);
-      }
-    });
+      termWrite('\x1b[38;2;34;211;238mDay Coder Unified Terminal\x1b[0m — C (TinyCC), Python 3.12, Node.js, SQLite3 bundled offline.\r\n');
+      termWrite('\x1b[38;2;126;160;174mPress F5 or ▶ Run. Output & live stdin happen right here in one terminal.\x1b[0m\r\n\r\n');
 
-    api.onRunDone(({ engine, elapsedMs, code }) => {
-      running = false;
-      updateRunButtons();
-      const statusTxt = `${engine} · ${elapsedMs} ms · exit ${code}`;
-      document.getElementById('engine-label').textContent = statusTxt;
-      term.writeln(`\r\n\x1b[38;2;100;116;139m[${statusTxt}]\x1b[0m`);
-    });
+      term.onData((data) => {
+        if (data === '\x03') {
+          if (running) { termWrite('^C\r\n'); api && api.stopRun(); }
+          else { termLineBuf = ''; termWrite('^C\r\n'); }
+          return;
+        }
+        for (let i = 0; i < data.length; i++) {
+          const ch = data[i];
+          if (ch === '\r' || ch === '\n') {
+            termWrite('\r\n');
+            if (running) api && api.sendStdin(termLineBuf);
+            else preRunStdinLines.push(termLineBuf);
+            termLineBuf = '';
+          } else if (ch === '\x7f' || ch === '\b') {
+            if (termLineBuf.length > 0) {
+              termLineBuf = termLineBuf.slice(0, -1);
+              termWrite('\b \b');
+            }
+          } else if (ch >= ' ') {
+            termLineBuf += ch;
+            termWrite(ch);
+          }
+        }
+      });
+      host.addEventListener('click', () => term && term.focus());
+      window.addEventListener('resize', () => fitAddon && fitAddon.fit());
+    } catch (e) {
+      showErr('Loaded fallback terminal: ' + e.message);
+      fallbackTermEl = document.createElement('textarea');
+      fallbackTermEl.className = 'fallback-term';
+      fallbackTermEl.placeholder = 'Day Coder Terminal — output & stdin live here.';
+      fallbackTermEl.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' && running) {
+          const lines = fallbackTermEl.value.split('\n');
+          const last = lines[lines.length - 1] || '';
+          api && api.sendStdin(last);
+        }
+      });
+      host.innerHTML = '';
+      host.appendChild(fallbackTermEl);
+    }
 
-    window.addEventListener('resize', () => fitAddon && fitAddon.fit());
+    if (api) {
+      api.onTermData(({ text, isError }) => {
+        const norm = (text || '').replace(/\r?\n/g, '\r\n');
+        termWrite(isError ? `\x1b[38;2;239;68;68m${norm}\x1b[0m` : norm);
+      });
+      api.onRunDone(({ engine, elapsedMs, code }) => {
+        running = false;
+        updateRunButtons();
+        const statusTxt = `${engine} · ${elapsedMs} ms · exit ${code}`;
+        document.getElementById('engine-label').textContent = statusTxt;
+        termWrite(`\r\n\x1b[38;2;100;116;139m[${statusTxt}]\x1b[0m\r\n`);
+      });
+    }
   }
 
   function updateRunButtons() {
@@ -155,8 +318,8 @@
 
   function runActiveFile() {
     const f = getActive();
-    if (!f || !editor) return;
-    const code = editor.getValue();
+    if (!f) return;
+    const code = getEditorText();
     f.content = code;
     persistWorkspace();
 
@@ -169,118 +332,36 @@
 
     switchPanelTab('terminal');
     const preStdin = preRunStdinLines.join('\n') + (termLineBuf ? (preRunStdinLines.length ? '\n' : '') + termLineBuf : '');
-    preRunStdinLines = [];
-    termLineBuf = '';
-    term.clear();
+    termClear();
     running = true;
     updateRunButtons();
     document.getElementById('engine-label').textContent = 'Running…';
-    term.focus();
+    if (term) term.focus();
+    else if (fallbackTermEl) fallbackTermEl.focus();
 
-    api.runCode({ langId: f.langId, code, mode: runMode, preStdin });
-  }
-
-  // ---- Monaco Editor (100% offline vendor/monaco) ----
-  function initMonaco() {
-    window.require.config({ paths: { vs: 'vendor/monaco/vs' } });
-    window.require(['vs/editor/editor.main'], () => {
-      monaco.editor.defineTheme('daycoder-dark', {
-        base: 'vs-dark',
-        inherit: true,
-        rules: [
-          { token: 'comment', foreground: '64748B', fontStyle: 'italic' },
-          { token: 'keyword', foreground: '38BDF8', fontStyle: 'bold' },
-          { token: 'type', foreground: '4EC9B0' },
-          { token: 'string', foreground: '86EFAC' },
-          { token: 'number', foreground: 'FBBF24' },
-          { token: 'delimiter', foreground: '94A3B8' },
-          { token: 'tag', foreground: 'FB7185' },
-          { token: 'attribute.name', foreground: '7DD3FC' },
-          { token: 'attribute.value', foreground: '86EFAC' }
-        ],
-        colors: {
-          'editor.background': '#08131c',
-          'editor.foreground': '#e6f4f8',
-          'editor.lineHighlightBackground': '#0e2230',
-          'editorCursor.foreground': '#22d3ee',
-          'editorLineNumber.foreground': '#4f6d7d',
-          'editorLineNumber.activeForeground': '#22d3ee',
-          'editor.selectionBackground': '#22d3ee38',
-          'editorIndentGuide.background': '#163042',
-          'editorIndentGuide.activeBackground': '#22d3ee66',
-          'editorWidget.background': '#0d1d29',
-          'editorWidget.border': '#22d3ee44',
-          'minimap.background': '#061017'
-        }
-      });
-
-      editor = monaco.editor.create(document.getElementById('monaco-host'), {
-        theme: 'daycoder-dark',
-        fontFamily: "Consolas, 'Cascadia Mono', 'Courier New', monospace",
-        fontSize,
-        lineHeight: 22,
-        tabSize: 4,
-        insertSpaces: true,
-        autoIndent: 'full',
-        automaticLayout: true,
-        minimap: { enabled: true },
-        bracketPairColorization: { enabled: true },
-        smoothScrolling: true,
-        cursorBlinking: 'smooth',
-        scrollBeyondLastLine: false,
-        padding: { top: 8, bottom: 8 }
-      });
-
-      editor.onDidChangeCursorPosition((e) => {
-        document.getElementById('sb-pos').textContent = `Ln ${e.position.lineNumber}, Col ${e.position.column}`;
-      });
-
-      editor.addCommand(monaco.KeyCode.F5, () => runActiveFile());
-      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => runActiveFile());
-      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => saveActiveFile());
-
-      openTab(activeId);
-      renderTabs();
-      renderSidebar();
-    });
-  }
-
-  function getOrCreateModel(f) {
-    if (!models.has(f.id)) {
-      const lang = getLang(f.langId);
-      const m = monaco.editor.createModel(f.content || '', lang.monaco);
-      m.onDidChangeContent(() => {
-        if (!f.dirty) {
-          f.dirty = true;
-          renderTabs();
-        }
-        clearTimeout(f._saveT);
-        f._saveT = setTimeout(() => persistWorkspace(), 800);
-      });
-      models.set(f.id, m);
-    }
-    return models.get(f.id);
+    if (api && api.runCode) api.runCode({ langId: f.langId, code, mode: runMode, preStdin });
   }
 
   function openTab(id) {
+    const cur = getActive();
+    if (cur && cur.id !== id) cur.content = getEditorText();
     const f = files.find(x => x.id === id);
     if (!f) return;
     activeId = f.id;
     document.getElementById('active-file-pill').textContent = f.name;
     document.getElementById('sb-lang').value = f.langId;
-    if (editor) {
-      editor.setModel(getOrCreateModel(f));
-      editor.focus();
-    }
+    setEditorText(f.content, f.langId);
     updateRuntimeBadge();
     renderTabs();
     renderSidebar();
+    if (cm) cm.focus();
+    else document.getElementById('code-textarea').focus();
   }
 
   async function saveActiveFile() {
     const f = getActive();
-    if (!f || !editor) return;
-    const content = editor.getValue();
+    if (!f || !api) return;
+    const content = getEditorText();
     f.content = content;
     const saved = await api.saveFile({ filePath: f.path, defaultName: f.name, content });
     if (saved) {
@@ -288,7 +369,7 @@
       f.name = saved.name;
       f.langId = detectLangId(f.name);
       f.dirty = false;
-      monaco.editor.setModelLanguage(models.get(f.id), getLang(f.langId).monaco);
+      if (cm) cm.setOption('mode', cmModeFor(f.langId));
       document.getElementById('active-file-pill').textContent = f.name;
       renderTabs();
       renderSidebar();
@@ -328,7 +409,6 @@
           e.stopPropagation();
           const idx = files.findIndex(x => x.id === f.id);
           files.splice(idx, 1);
-          if (models.has(f.id)) { models.get(f.id).dispose(); models.delete(f.id); }
           if (activeId === f.id) openTab(files[Math.max(0, idx - 1)].id);
           else renderTabs();
           persistWorkspace();
@@ -436,7 +516,7 @@
     const f = getActive();
     if (!f) return;
     f.langId = sbLang.value;
-    if (editor && models.has(f.id)) monaco.editor.setModelLanguage(models.get(f.id), getLang(f.langId).monaco);
+    if (cm) cm.setOption('mode', cmModeFor(f.langId));
     updateRuntimeBadge();
     renderTabs();
     renderSidebar();
@@ -444,15 +524,15 @@
 
   document.getElementById('mode-select').onchange = (e) => { runMode = e.target.value; persistWorkspace(); };
   document.getElementById('btn-run').onclick = runActiveFile;
-  document.getElementById('btn-stop').onclick = () => api.stopRun();
+  document.getElementById('btn-stop').onclick = () => api && api.stopRun();
   document.getElementById('btn-save').onclick = saveActiveFile;
-  document.getElementById('btn-format').onclick = () => editor && editor.getAction('editor.action.formatDocument').run();
-  document.getElementById('btn-term-clear').onclick = () => { term && term.clear(); termLineBuf = ''; preRunStdinLines = []; };
+  document.getElementById('btn-format').onclick = formatActiveFile;
+  document.getElementById('btn-comment').onclick = () => cm && cm.execCommand('toggleComment');
+  document.getElementById('btn-find').onclick = () => cm && cm.execCommand('find');
+  document.getElementById('btn-term-clear').onclick = termClear;
   document.getElementById('btn-term-copy').onclick = () => {
-    if (!term) return;
-    term.selectAll();
-    document.execCommand('copy');
-    term.clearSelection();
+    if (term) { term.selectAll(); document.execCommand('copy'); term.clearSelection(); }
+    else if (fallbackTermEl) { fallbackTermEl.select(); document.execCommand('copy'); }
   };
   document.getElementById('btn-new-file').onclick = () => {
     const f = makeStarterFile(getActive()?.langId || 'c');
@@ -463,23 +543,10 @@
   document.getElementById('btn-runtimes').onclick = showRuntimesModal;
   document.getElementById('act-runtimes').onclick = showRuntimesModal;
   document.getElementById('modal-close').onclick = () => document.getElementById('runtimes-modal').classList.add('hidden');
-  document.getElementById('act-github').onclick = () => api.openExternal('https://github.com/RaceAnime/day-coder');
-  document.getElementById('win-min').onclick = () => api.winMinimize();
-  document.getElementById('win-max').onclick = () => api.winMaximize();
-  document.getElementById('win-close').onclick = () => api.winClose();
+  document.getElementById('act-github').onclick = () => api && api.openExternal('https://github.com/RaceAnime/day-coder');
 
-  document.getElementById('sb-font-dn').onclick = () => {
-    fontSize = Math.max(10, fontSize - 1);
-    document.getElementById('sb-font').textContent = fontSize + 'px';
-    editor && editor.updateOptions({ fontSize });
-    persistWorkspace();
-  };
-  document.getElementById('sb-font-up').onclick = () => {
-    fontSize = Math.min(26, fontSize + 1);
-    document.getElementById('sb-font').textContent = fontSize + 'px';
-    editor && editor.updateOptions({ fontSize });
-    persistWorkspace();
-  };
+  document.getElementById('sb-font-dn').onclick = () => { fontSize = Math.max(10, fontSize - 1); applyFontSize(); persistWorkspace(); };
+  document.getElementById('sb-font-up').onclick = () => { fontSize = Math.min(26, fontSize + 1); applyFontSize(); persistWorkspace(); };
 
   document.querySelectorAll('.act-btn[data-panel]').forEach(b => {
     b.onclick = () => {
@@ -491,6 +558,7 @@
   });
 
   document.getElementById('act-open-file').onclick = async () => {
+    if (!api) return;
     const data = await api.openFile();
     if (!data) return;
     const nf = { id: uid(), name: data.name, path: data.path, langId: detectLangId(data.name), content: data.content, dirty: false };
@@ -500,6 +568,7 @@
   };
 
   document.getElementById('act-open-folder').onclick = async () => {
+    if (!api) return;
     const dir = await api.openFolder();
     if (!dir) return;
     openFolderPath = dir;
@@ -519,21 +588,31 @@
     if (!dragging) return;
     const h = Math.max(110, Math.min(window.innerHeight - 200, window.innerHeight - e.clientY - 24));
     bottom.style.height = h + 'px';
-    fitAddon && fitAddon.fit();
+    if (fitAddon) fitAddon.fit();
   });
   window.addEventListener('mouseup', () => { dragging = false; });
 
-  // Boot
+  // Safe boot — editor & terminal ALWAYS initialize and accept typing immediately!
   (async () => {
-    runtimeStatus = await api.getRuntimes();
-    const saved = await api.loadWorkspace();
-    if (saved && Array.isArray(saved.files) && saved.files.length) {
-      files = saved.files;
-      activeId = saved.activeId || files[0].id;
-      if (saved.fontSize) { fontSize = saved.fontSize; document.getElementById('sb-font').textContent = fontSize + 'px'; }
-      if (saved.runMode) { runMode = saved.runMode; document.getElementById('mode-select').value = runMode; }
-    }
+    initEditor();
     initTerminal();
-    initMonaco();
+    openTab(activeId);
+    try {
+      if (api) {
+        const saved = await api.loadWorkspace();
+        if (saved && Array.isArray(saved.files) && saved.files.length) {
+          files = saved.files;
+          activeId = saved.activeId || files[0].id;
+          if (saved.fontSize) { fontSize = saved.fontSize; applyFontSize(); }
+          if (saved.runMode) { runMode = saved.runMode; document.getElementById('mode-select').value = runMode; }
+          openTab(activeId);
+        }
+        runtimeStatus = await api.getRuntimes();
+        updateRuntimeBadge();
+        renderSidebar();
+      }
+    } catch (e) {
+      showErr('Startup warning: ' + e.message);
+    }
   })();
 })();

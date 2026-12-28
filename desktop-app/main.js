@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -9,6 +9,14 @@ const { LANGUAGES } = require('./languages');
 let mainWindow = null;
 let activeChild = null;
 let activeRunAborted = false;
+
+function logDebug(msg) {
+  try {
+    const dir = app.getPath('userData');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, 'debug.log'), `[${new Date().toISOString()}] ${msg}\n`);
+  } catch {}
+}
 
 function getRuntimesRoot() {
   const candidates = [
@@ -31,7 +39,7 @@ function getWorkspacePath() {
 function findInPath(exe) {
   try {
     const out = execFileSync(process.platform === 'win32' ? 'where.exe' : 'which', [exe], {
-      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000
     });
     const first = out.split(/\r?\n/).map(s => s.trim()).find(Boolean);
     return first || null;
@@ -49,7 +57,7 @@ function resolveRuntimes() {
   return {
     tcc: fs.existsSync(bundledTcc) ? bundledTcc : null,
     python: fs.existsSync(bundledPy) ? bundledPy : (findInPath('python.exe') || findInPath('python3')),
-    node: process.execPath, // Electron runs as real Node.js with ELECTRON_RUN_AS_NODE=1
+    node: process.execPath,
     sqlite: fs.existsSync(bundledSql) ? bundledSql : findInPath('sqlite3.exe'),
     gcc: findInPath('gcc.exe') || findInPath('clang.exe'),
     gpp: findInPath('g++.exe') || findInPath('clang++.exe'),
@@ -94,28 +102,33 @@ function stopActive() {
 }
 
 function spawnInteractive(cmd, args, opts, cb) {
-  const child = spawn(cmd, args, {
-    cwd: opts.cwd,
-    env: opts.env || process.env,
-    stdio: ['pipe', 'pipe', 'pipe'],
-    windowsHide: true
-  });
+  let done = false;
+  const finish = (code) => { if (!done) { done = true; cb(code); } };
+  let child;
+  try {
+    child = spawn(cmd, args, {
+      cwd: opts.cwd,
+      env: opts.env || process.env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true
+    });
+  } catch (err) {
+    sendData(`Failed to start ${cmd}: ${err.message}\n`, true);
+    finish(1);
+    return;
+  }
   activeChild = child;
 
-  child.stdout.on('data', (buf) => {
-    sendData(buf.toString('utf8'), false);
-  });
-  child.stderr.on('data', (buf) => {
-    sendData(buf.toString('utf8'), true);
-  });
+  child.stdout.on('data', (buf) => sendData(buf.toString('utf8'), false));
+  child.stderr.on('data', (buf) => sendData(buf.toString('utf8'), true));
   child.on('error', (err) => {
     sendData(`Failed to start ${cmd}: ${err.message}\n`, true);
     if (activeChild === child) activeChild = null;
-    cb(1);
+    finish(1);
   });
   child.on('close', (code) => {
     if (activeChild === child) activeChild = null;
-    cb(code ?? 0);
+    finish(code ?? 0);
   });
 }
 
@@ -139,7 +152,7 @@ function runOnlineWandbox(lang, code, stdinText, t0) {
     headers: {
       'Content-Type': 'application/json; charset=UTF-8',
       'Content-Length': Buffer.byteLength(payload),
-      'User-Agent': 'DayCoderDesktop/4.0'
+      'User-Agent': 'DayCoderDesktop/4.0.1'
     }
   }, (res) => {
     let body = '';
@@ -172,9 +185,7 @@ function runOnlineWandbox(lang, code, stdinText, t0) {
     sendData(`Online ${lang.label} failed: ${err.message}\nCheck internet connection or use bundled offline languages (C, Python, JavaScript, SQL, HTML, JSON).\n`, true);
     sendDone('Online (offline?)', Date.now() - t0, 1);
   });
-  req.on('timeout', () => {
-    req.destroy(new Error('Request timed out'));
-  });
+  req.on('timeout', () => req.destroy(new Error('Request timed out')));
   req.write(payload);
   req.end();
 }
@@ -188,7 +199,6 @@ function handleRun({ langId, code, mode, preStdin }) {
   const tmpDir = path.join(os.tmpdir(), 'daycoder-run');
   fs.mkdirSync(tmpDir, { recursive: true });
 
-  // Built-in JSON validator & formatter
   if (lang.id === 'json') {
     try {
       const parsed = JSON.parse(code);
@@ -201,7 +211,6 @@ function handleRun({ langId, code, mode, preStdin }) {
     return;
   }
 
-  // Built-in HTML preview happens in renderer tab
   if (lang.id === 'html') {
     sendData('Live HTML/CSS/JS preview updated in the Preview tab.\n', false);
     sendDone('Built-in Preview', Date.now() - t0, 0);
@@ -235,20 +244,16 @@ function handleRun({ langId, code, mode, preStdin }) {
   if (lang.id === 'c') {
     const src = path.join(tmpDir, 'main.c');
     fs.writeFileSync(src, code, 'utf8');
+    const exe = path.join(tmpDir, 'prog.exe');
     if (rt.tcc) {
-      const exe = path.join(tmpDir, 'prog.exe');
       const tccDir = path.dirname(rt.tcc);
       const args = ['-I', path.join(tccDir, 'include'), '-L', path.join(tccDir, 'lib'), '-o', exe, src];
       spawnInteractive(rt.tcc, args, { cwd: tmpDir }, (rc) => {
         if (activeRunAborted) return;
-        if (rc !== 0) {
-          sendDone('Bundled TinyCC (compile error)', Date.now() - t0, rc);
-          return;
-        }
+        if (rc !== 0) { sendDone('Bundled TinyCC (compile error)', Date.now() - t0, rc); return; }
         spawnInteractive(exe, [], { cwd: tmpDir }, (ec) => sendDone('Bundled TinyCC (Offline C)', Date.now() - t0, ec));
       });
     } else {
-      const exe = path.join(tmpDir, 'prog.exe');
       spawnInteractive(rt.gcc, [src, '-O2', '-o', exe], { cwd: tmpDir }, (rc) => {
         if (activeRunAborted || rc !== 0) { sendDone('Local GCC', Date.now() - t0, rc); return; }
         spawnInteractive(exe, [], { cwd: tmpDir }, (ec) => sendDone('Local GCC (Offline C)', Date.now() - t0, ec));
@@ -307,15 +312,17 @@ function handleRun({ langId, code, mode, preStdin }) {
 }
 
 function createWindow() {
+  nativeTheme.themeSource = 'dark';
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 820,
-    minWidth: 820,
-    minHeight: 540,
+    minWidth: 780,
+    minHeight: 520,
     backgroundColor: '#061017',
     title: 'Day Coder',
-    frame: false,
-    titleBarStyle: 'hidden',
+    frame: true,
+    autoHideMenuBar: true,
+    show: false,
     icon: path.join(__dirname, 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -324,6 +331,22 @@ function createWindow() {
       sandbox: false
     }
   });
+
+  mainWindow.once('ready-to-show', () => {
+    mainWindow.show();
+    mainWindow.focus();
+    mainWindow.webContents.focus();
+  });
+
+  mainWindow.webContents.on('did-finish-load', () => {
+    mainWindow.focus();
+    mainWindow.webContents.focus();
+  });
+
+  mainWindow.webContents.on('console-message', (_e, level, message, line, sourceId) => {
+    if (level >= 2) logDebug(`console[${level}] ${sourceId}:${line} ${message}`);
+  });
+
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 }
 
@@ -339,7 +362,6 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
-// IPC handlers
 ipcMain.handle('runtimes:status', () => {
   const rt = resolveRuntimes();
   return {
@@ -397,11 +419,10 @@ ipcMain.handle('fs:openFolder', async () => {
 
 ipcMain.handle('fs:listDir', (_e, dir) => {
   try {
-    const entries = fs.readdirSync(dir, { withFileTypes: true })
+    return fs.readdirSync(dir, { withFileTypes: true })
       .filter(d => !d.name.startsWith('.') && d.name !== 'node_modules')
       .map(d => ({ name: d.name, path: path.join(dir, d.name), isDir: d.isDirectory() }))
       .sort((a, b) => (b.isDir - a.isDir) || a.name.localeCompare(b.name));
-    return entries;
   } catch { return []; }
 });
 

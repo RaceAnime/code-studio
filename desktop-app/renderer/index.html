@@ -2,15 +2,15 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; frame-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; worker-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:;">
   <title>Day Coder</title>
+  <link rel="stylesheet" href="vendor/codemirror/codemirror.css" />
+  <link rel="stylesheet" href="vendor/codemirror/addon/dialog/dialog.css" />
   <link rel="stylesheet" href="vendor/xterm/xterm.css" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <div id="app">
-    <!-- Custom Obsidian-Cyan Titlebar -->
-    <header id="titlebar">
+    <header id="toolbar">
       <div class="tb-left">
         <div class="brand-logo">&lt;/&gt;</div>
         <span class="brand-name">Day Coder</span>
@@ -25,19 +25,16 @@
         <button id="btn-run" class="btn-primary" title="Run (F5 / Ctrl+Enter)">▶ Run</button>
         <button id="btn-stop" class="btn-danger hidden" title="Stop (Ctrl+C)">■ Stop</button>
         <button id="btn-save" class="tb-btn" title="Save (Ctrl+S)">Save</button>
-        <button id="btn-format" class="tb-btn" title="Format (Shift+Alt+F)">Format</button>
+        <button id="btn-format" class="tb-btn" title="Auto-Indent (Shift+Alt+F)">Indent</button>
+        <button id="btn-comment" class="tb-btn" title="Toggle Comment (Ctrl+/)">//</button>
+        <button id="btn-find" class="tb-btn" title="Find (Ctrl+F)">Find</button>
       </div>
       <div class="tb-right">
         <button id="btn-runtimes" class="tb-btn accent" title="Runtimes">Runtimes</button>
-        <button id="win-min" class="win-btn" title="Minimize">—</button>
-        <button id="win-max" class="win-btn" title="Maximize">□</button>
-        <button id="win-close" class="win-btn close" title="Close">×</button>
       </div>
     </header>
 
-    <!-- Main Workbench -->
     <div id="workbench">
-      <!-- Activity Bar -->
       <nav id="activity-bar">
         <button class="act-btn active" data-panel="explorer" title="Explorer">📁</button>
         <button class="act-btn" data-panel="templates" title="New Language File">⚡</button>
@@ -48,20 +45,18 @@
         <button class="act-btn" id="act-runtimes" title="Installed Runtimes">⚙</button>
       </nav>
 
-      <!-- Sidebar -->
       <aside id="sidebar">
         <div class="sidebar-hdr">
-          <span id="sidebar-title">EXPLORER</span>
+          <span id="sidebar-title">WORKSPACE</span>
           <button id="btn-new-file" class="mini-btn" title="New file">+</button>
         </div>
         <div id="sidebar-body"></div>
       </aside>
 
-      <!-- Editor + Bottom Unified Terminal -->
       <main id="main-area">
         <div id="tabs-bar"></div>
         <div id="editor-wrap">
-          <div id="monaco-host"></div>
+          <textarea id="code-textarea" spellcheck="false"></textarea>
         </div>
         <div id="splitter" title="Drag to resize terminal"></div>
         <section id="bottom-panel">
@@ -70,7 +65,7 @@
               <button class="ptab active" data-ptab="terminal">TERMINAL</button>
               <button class="ptab" data-ptab="preview">PREVIEW</button>
             </div>
-            <span id="engine-label" class="engine-badge">Ready — type directly after prompts</span>
+            <span id="engine-label" class="engine-badge">Ready — click inside terminal to type stdin after prompts</span>
             <div class="panel-actions">
               <button id="btn-term-copy" class="mini-btn" title="Copy terminal">Copy</button>
               <button id="btn-term-clear" class="mini-btn" title="Clear terminal">Clear</button>
@@ -86,7 +81,8 @@
       </main>
     </div>
 
-    <!-- Status Bar -->
+    <div id="error-banner" class="hidden"></div>
+
     <footer id="statusbar">
       <div class="sb-left">
         <span id="sb-pos">Ln 1, Col 1</span>
@@ -103,7 +99,6 @@
     </footer>
   </div>
 
-  <!-- Runtimes Modal -->
   <div id="runtimes-modal" class="modal hidden">
     <div class="modal-card">
       <div class="modal-hdr">
@@ -115,10 +110,27 @@
     </div>
   </div>
 
-  <script src="../languages.js"></script>
+  <script src="vendor/codemirror/codemirror.js"></script>
+  <script src="vendor/codemirror/mode/clike/clike.js"></script>
+  <script src="vendor/codemirror/mode/python/python.js"></script>
+  <script src="vendor/codemirror/mode/javascript/javascript.js"></script>
+  <script src="vendor/codemirror/mode/xml/xml.js"></script>
+  <script src="vendor/codemirror/mode/css/css.js"></script>
+  <script src="vendor/codemirror/mode/htmlmixed/htmlmixed.js"></script>
+  <script src="vendor/codemirror/mode/sql/sql.js"></script>
+  <script src="vendor/codemirror/mode/go/go.js"></script>
+  <script src="vendor/codemirror/mode/rust/rust.js"></script>
+  <script src="vendor/codemirror/mode/shell/shell.js"></script>
+  <script src="vendor/codemirror/addon/edit/closebrackets.js"></script>
+  <script src="vendor/codemirror/addon/edit/matchbrackets.js"></script>
+  <script src="vendor/codemirror/addon/selection/active-line.js"></script>
+  <script src="vendor/codemirror/addon/comment/comment.js"></script>
+  <script src="vendor/codemirror/addon/dialog/dialog.js"></script>
+  <script src="vendor/codemirror/addon/search/searchcursor.js"></script>
+  <script src="vendor/codemirror/addon/search/search.js"></script>
   <script src="vendor/xterm/xterm.js"></script>
   <script src="vendor/xterm/addon-fit.js"></script>
-  <script src="vendor/monaco/vs/loader.js"></script>
+  <script src="../languages.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
