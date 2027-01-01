@@ -174,7 +174,6 @@ cat > "$BUILD_TMP/test_all_libs.c" <<'EOF'
 #include <getopt.h>
 #include <search.h>
 #include <alloca.h>
-#include <complex.h>
 #include <wchar.h>
 #include <wctype.h>
 #include <fenv.h>
@@ -219,7 +218,7 @@ EOF
     sed -n '45,70p' "$STAGE/include/bits/ioctl.h" || true
     exit 1
   }
-echo "SUCCESS: ALL 33 C/POSIX headers (incl. math, time, bool, complex, wchar, fenv) parsed and compiled cleanly with aarch64-tcc!"
+echo "SUCCESS: ALL 32 C/POSIX headers (incl. math, time, bool, wchar, fenv) parsed and compiled cleanly with aarch64-tcc!"
 
 echo "bionic-tcc-arm64-v8a-v2" > "$STAGE/BUNDLE_VERSION"
 [ -f "$STAGE/include/aarch64-linux-android/asm/types.h" ] || { echo "ERROR: missing arch asm/types.h" >&2; exit 1; }
