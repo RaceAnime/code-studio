@@ -24,7 +24,7 @@ object NativePythonRunner {
 
     private const val STDLIB_ASSET = "python314_stdlib.zip"
     private const val STDLIB_DIR = "py314_stdlib"
-    private const val BUNDLE_ID = "cpython-3.14.0-arm64-v8a-v1"
+    private const val BUNDLE_ID = "cpython-3.14.0-arm64-v8a-v2"
     private val stdinExecutor = Executors.newSingleThreadExecutor()
 
     private val REQUIRED_FILES = listOf(

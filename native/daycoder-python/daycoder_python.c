@@ -48,7 +48,10 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Day Coder Python: out of memory\n");
         return 1;
     }
-    py_argv[0] = (char *)"python3";
+    /* CRITICAL: Pass the REAL executable path (argv[0] = libdaypy.so) so CPython 3.14's
+     * _android_support.init_streams() sees non-empty sys.executable and does NOT redirect
+     * sys.stdout/sys.stderr away from our ProcessBuilder pipes into Android logcat! */
+    py_argv[0] = argv[0];
     py_argv[1] = (char *)script_file;
     for (int i = 1; i < py_argc; i++) {
         py_argv[i + 1] = argv[3 + i];

@@ -155,13 +155,20 @@ if _NATIVE_DIR and os.path.isdir(_NATIVE_DIR):
     # Insert AFTER BuiltinImporter/FrozenImporter so built-ins win, BEFORE PathFinder
     _insert_at = 2 if len(sys.meta_path) >= 2 else 0
     sys.meta_path.insert(_insert_at, _DayCoderDynloadFinder())
+
+# Safety guard: if CPython 3.14's _android_support ever wrapped stdout/stderr in TextLogStream,
+# restore direct unbuffered fd 1 / fd 2 so Day Coder's unified terminal receives all output.
+if type(sys.stdout).__name__ == "TextLogStream":
+    sys.stdout = open(1, "w", encoding="utf-8", errors="backslashreplace", buffering=1, closefd=False)
+if type(sys.stderr).__name__ == "TextLogStream":
+    sys.stderr = open(2, "w", encoding="utf-8", errors="backslashreplace", buffering=1, closefd=False)
 '''
 with open(os.path.join(dst, "sitecustomize.py"), "w", encoding="utf-8") as f:
     f.write(site_custom)
 
 # Bundle manifest marker for upgrade verification
 with open(os.path.join(os.path.dirname(os.path.dirname(dst)), "BUNDLE_VERSION"), "w", encoding="utf-8") as f:
-    f.write(f"cpython-{py_ver}-arm64-v8a-v1\n")
+    f.write(f"cpython-{py_ver}-arm64-v8a-v2\n")
 PYEOF
 
 rm -f "$ASSETS_OUT/python314_stdlib.zip"
