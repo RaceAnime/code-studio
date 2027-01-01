@@ -16,7 +16,7 @@ import java.util.zip.ZipInputStream
  * functools, datetime, decimal, fractions, heapq, bisect, csv, sqlite3,
  * hashlib, struct, pickle, asyncio, ctypes, math, cmath, zlib, etc.).
  *
- * All native extension modules (`lib-dynload/*.so`) live in nativeLibraryDir as
+ * All native extension modules in `lib-dynload/` live in nativeLibraryDir as
  * `libpydyn_<mod>.so` (Android 10+ W^X compliant) and are resolved seamlessly via
  * `sitecustomize.py`'s MetaPathFinder.
  */
