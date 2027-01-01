@@ -66,7 +66,15 @@ int main(int argc, char **argv) {
     join_path(tcc_dir, sizeof(tcc_dir), sysroot, "tcc");
     join_path(tcc_inc, sizeof(tcc_inc), sysroot, "tcc/include");
     join_path(bionic_inc, sizeof(bionic_inc), sysroot, "include");
+#if defined(__aarch64__)
     join_path(arch_inc, sizeof(arch_inc), sysroot, "include/aarch64-linux-android");
+#elif defined(__arm__)
+    join_path(arch_inc, sizeof(arch_inc), sysroot, "include/arm-linux-androideabi");
+#elif defined(__x86_64__)
+    join_path(arch_inc, sizeof(arch_inc), sysroot, "include/x86_64-linux-android");
+#else
+    join_path(arch_inc, sizeof(arch_inc), sysroot, "include/aarch64-linux-android");
+#endif
     join_path(compat_h, sizeof(compat_h), sysroot, "tcc/coderace_compat.h");
 
     /* CRITICAL: set lib path & -nostdinc BEFORE tcc_set_output_type so {B} expands to sysroot/tcc! */
@@ -85,8 +93,15 @@ int main(int argc, char **argv) {
     tcc_define_symbol(s, "__ANDROID_API__", "26");
     tcc_define_symbol(s, "_GNU_SOURCE", "1");
     tcc_define_symbol(s, "__BIONIC__", "1");
+#if defined(__aarch64__)
     tcc_define_symbol(s, "__LP64__", "1");
     tcc_define_symbol(s, "__aarch64__", "1");
+#elif defined(__arm__)
+    tcc_define_symbol(s, "__arm__", "1");
+#elif defined(__x86_64__)
+    tcc_define_symbol(s, "__LP64__", "1");
+    tcc_define_symbol(s, "__x86_64__", "1");
+#endif
     tcc_undefine_symbol(s, "_FORTIFY_SOURCE");
 
     /* Register stdio FILE* pointers & __errno (do NOT register exit — runmain.o provides it!) */

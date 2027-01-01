@@ -32,6 +32,16 @@ jobs:
           chmod +x native/coderace-tcc/build_android_tcc.sh
           bash native/coderace-tcc/build_android_tcc.sh
 
+      - name: Bundle offline CPython 3.14.0 (arm64-v8a + full stdlib)
+        run: |
+          chmod +x native/daycoder-python/build_android_python.sh
+          bash native/daycoder-python/build_android_python.sh
+
+      - name: Bundle offline TypeScript 5.6.2 compiler
+        run: |
+          chmod +x native/daycoder-ts/fetch_ts.sh
+          bash native/daycoder-ts/fetch_ts.sh
+
       - name: Decode release keystore (if configured)
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}

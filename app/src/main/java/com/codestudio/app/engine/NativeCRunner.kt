@@ -22,7 +22,44 @@ object NativeCRunner {
 
     private const val SYSROOT_ASSET = "tcc_sysroot.zip"
     private const val SYSROOT_DIR = "tcc_sysroot"
+    private const val SYSROOT_BUNDLE_ID = "bionic-tcc-v2"
     private val stdinExecutor = Executors.newSingleThreadExecutor()
+
+    private val KNOWN_ARCH_DIRS = setOf(
+        "aarch64-linux-android",
+        "arm-linux-androideabi",
+        "x86_64-linux-android",
+        "i686-linux-android"
+    )
+
+    private fun activeArchIncludeDir(): String {
+        val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull().orEmpty()
+        return when {
+            abi.startsWith("arm64") -> "aarch64-linux-android"
+            abi.startsWith("armeabi") -> "arm-linux-androideabi"
+            abi.startsWith("x86_64") -> "x86_64-linux-android"
+            abi.startsWith("x86") -> "i686-linux-android"
+            else -> "aarch64-linux-android"
+        }
+    }
+
+    private fun requiredFiles(archDir: String): List<String> = listOf(
+        "BUNDLE_VERSION",
+        "tcc/libtcc1.a",
+        "tcc/runmain.o",
+        "tcc/coderace_compat.h",
+        "tcc/include/stdarg.h",
+        "tcc/include/stdbool.h",
+        "include/stdio.h",
+        "include/stdlib.h",
+        "include/string.h",
+        "include/math.h",
+        "include/ctype.h",
+        "include/limits.h",
+        "include/stdint.h",
+        "include/time.h",
+        "include/$archDir/asm/types.h"
+    )
 
     class Session internal constructor(
         private val process: Process
@@ -57,25 +94,43 @@ object NativeCRunner {
         return File(context.applicationInfo.nativeLibraryDir, "libtcc.so").exists()
     }
 
+    private fun isSysrootIntact(dir: File, expectedMarker: String, archDir: String): Boolean {
+        val marker = File(dir, ".version")
+        if (!dir.isDirectory || !marker.exists()) return false
+        if (runCatching { marker.readText().trim() }.getOrNull() != expectedMarker) return false
+        return requiredFiles(archDir).all { File(dir, it).isFile }
+    }
+
     @Synchronized
     private fun ensureSysroot(context: Context): File {
         val dir = File(context.filesDir, SYSROOT_DIR)
-        val marker = File(dir, ".version")
-        val expectedVersion = BuildConfig.VERSION_CODE.toString()
-        if (dir.isDirectory && marker.exists() && marker.readText().trim() == expectedVersion) {
+        val archDir = activeArchIncludeDir()
+        val expectedMarker = "$SYSROOT_BUNDLE_ID:$archDir:${BuildConfig.VERSION_CODE}"
+        if (isSysrootIntact(dir, expectedMarker, archDir)) {
             return dir
         }
 
-        if (dir.exists()) dir.deleteRecursively()
-        dir.mkdirs()
-        val baseCanonical = dir.canonicalPath + File.separator
+        // Atomic extraction: unpack to temp folder, verify, then swap so partial installs never brick C
+        val tmpDir = File(context.filesDir, "${SYSROOT_DIR}.tmp")
+        if (tmpDir.exists()) tmpDir.deleteRecursively()
+        tmpDir.mkdirs()
+        val baseCanonical = tmpDir.canonicalPath + File.separator
 
         context.assets.open(SYSROOT_ASSET).use { raw ->
             ZipInputStream(raw.buffered()).use { zis ->
-                val buf = ByteArray(16 * 1024)
+                val buf = ByteArray(32 * 1024)
                 while (true) {
                     val entry = zis.nextEntry ?: break
-                    val outFile = File(dir, entry.name)
+                    val norm = entry.name.replace('\\', '/')
+                    // Extract only the active ABI's arch-specific include subtree if multiple ABIs are bundled
+                    val skipOtherArch = KNOWN_ARCH_DIRS.any { other ->
+                        other != archDir && (norm == "include/$other" || norm.startsWith("include/$other/"))
+                    }
+                    if (skipOtherArch) {
+                        zis.closeEntry()
+                        continue
+                    }
+                    val outFile = File(tmpDir, entry.name)
                     if (!outFile.canonicalPath.startsWith(baseCanonical)) {
                         zis.closeEntry()
                         continue
@@ -95,7 +150,13 @@ object NativeCRunner {
                 }
             }
         }
-        marker.writeText(expectedVersion)
+        File(tmpDir, ".version").writeText(expectedMarker)
+
+        if (dir.exists()) dir.deleteRecursively()
+        if (!tmpDir.renameTo(dir)) {
+            tmpDir.copyRecursively(dir, overwrite = true)
+            tmpDir.deleteRecursively()
+        }
         return dir
     }
 

@@ -1,7 +1,8 @@
 const LANGUAGES = [
   {
     id: 'c', label: 'C', ext: 'c', monaco: 'c', accent: '#38BDF8',
-    defaultFile: 'main.c', wandbox: 'gcc-13.2.0-c', bundled: 'gcc',
+    defaultFile: 'main.c', wandbox: 'gcc-13.2.0-c', wandboxFallback: 'gcc-head-c',
+    godbolt: { lang: 'c', id: 'cg141' }, bundled: 'gcc',
     template: `#include <stdio.h>
 
 int main() {
@@ -19,7 +20,8 @@ int main() {
   },
   {
     id: 'cpp', label: 'C++', ext: 'cpp', monaco: 'cpp', accent: '#60A5FA',
-    defaultFile: 'main.cpp', wandbox: 'gcc-13.2.0', bundled: 'gpp',
+    defaultFile: 'main.cpp', wandbox: 'gcc-13.2.0', wandboxFallback: 'gcc-head',
+    godbolt: { lang: 'c++', id: 'g141' }, bundled: 'gpp',
     template: `#include <iostream>
 using namespace std;
 
@@ -37,7 +39,8 @@ int main() {
   },
   {
     id: 'python', label: 'Python', ext: 'py', monaco: 'python', accent: '#22D3EE',
-    defaultFile: 'hello.py', wandbox: 'cpython-3.13.18', bundled: 'python',
+    defaultFile: 'hello.py', wandbox: 'cpython-3.13.18', wandboxFallback: 'cpython-head',
+    godbolt: { lang: 'python', id: 'python313' }, bundled: 'python',
     template: `import math
 
 name = input("Enter your name: ")
@@ -50,7 +53,7 @@ print("sqrt(144) =", math.sqrt(144))
   },
   {
     id: 'javascript', label: 'JavaScript', ext: 'js', monaco: 'javascript', accent: '#FBBF24',
-    defaultFile: 'app.js', wandbox: 'nodejs-20.17.0', bundled: 'node',
+    defaultFile: 'app.js', wandbox: 'nodejs-20.17.0', wandboxFallback: 'nodejs-18.20.4', bundled: 'node',
     template: `const greet = (name) => \`Hello, \${name}!\`;
 console.log(greet("Day Coder"));
 
@@ -61,7 +64,8 @@ console.log("Sum:", sq.reduce((a, b) => a + b, 0));
   },
   {
     id: 'java', label: 'Java', ext: 'java', monaco: 'java', accent: '#F97316',
-    defaultFile: 'Main.java', wandbox: 'openjdk-jdk-21+35', bundled: null,
+    defaultFile: 'Main.java', wandbox: 'openjdk-jdk-21+35', wandboxFallback: 'openjdk-jdk-22+36',
+    godbolt: { lang: 'java', id: 'java2102' }, bundled: null,
     template: `public class Main {
     static int fib(int n) {
         if (n <= 1) return n;
@@ -103,7 +107,7 @@ console.log("Sum:", sq.reduce((a, b) => a + b, 0));
   },
   {
     id: 'sql', label: 'SQL', ext: 'sql', monaco: 'sql', accent: '#2DD4BF',
-    defaultFile: 'query.sql', wandbox: 'sqlite-3.46.1', bundled: 'sqlite',
+    defaultFile: 'query.sql', wandbox: 'sqlite-3.46.1', wandboxFallback: 'sqlite-3.35.5', bundled: 'sqlite',
     template: `CREATE TABLE students (id INTEGER PRIMARY KEY, name TEXT, score INT);
 INSERT INTO students VALUES (1, 'Aarav', 92);
 INSERT INTO students VALUES (2, 'Diya', 87);
@@ -114,7 +118,7 @@ SELECT name, score FROM students WHERE score >= 90 ORDER BY score DESC;
   },
   {
     id: 'go', label: 'Go', ext: 'go', monaco: 'go', accent: '#06B6D4',
-    defaultFile: 'main.go', wandbox: 'go-1.24.13', bundled: null,
+    defaultFile: 'main.go', wandbox: 'go-1.24.13', wandboxFallback: 'go-1.23.12', bundled: null,
     template: `package main
 
 import "fmt"
@@ -129,7 +133,8 @@ func main() {
   },
   {
     id: 'rust', label: 'Rust', ext: 'rs', monaco: 'rust', accent: '#F59E0B',
-    defaultFile: 'main.rs', wandbox: 'rust-1.99.1', bundled: null,
+    defaultFile: 'main.rs', wandbox: 'rust-1.99.1', wandboxFallback: 'rust-1.98.1',
+    godbolt: { lang: 'rust', id: 'r1990' }, bundled: null,
     template: `fn main() {
     println!("Hello from Rust!");
     let sum: i32 = (1..=10).sum();

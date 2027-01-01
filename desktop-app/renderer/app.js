@@ -383,6 +383,12 @@
     const el = document.getElementById('sb-runtime');
     const bundled = runtimeStatus.bundled || {};
     const local = runtimeStatus.local || {};
+    if (runMode === 'online' && !['html', 'json'].includes(f.langId)) {
+      const onlineLabel = f.langId === 'go' ? 'go.dev' : (f.langId === 'rust' ? 'rust-lang' : 'Wandbox/Godbolt');
+      el.textContent = `☁ Online (${onlineLabel})`;
+      el.className = 'sb-badge online';
+      return;
+    }
     if (f.langId === 'c' && bundled.gcc) { el.textContent = '● Bundled GCC (Full C, Offline)'; el.className = 'sb-badge'; }
     else if (f.langId === 'cpp' && bundled.gpp) { el.textContent = '● Bundled G++ (Full C++, Offline)'; el.className = 'sb-badge'; }
     else if (f.langId === 'python' && bundled.python) { el.textContent = '● Bundled Python 3.12 (Offline)'; el.className = 'sb-badge'; }
@@ -523,7 +529,7 @@
     renderSidebar();
   };
 
-  document.getElementById('mode-select').onchange = (e) => { runMode = e.target.value; persistWorkspace(); };
+  document.getElementById('mode-select').onchange = (e) => { runMode = e.target.value; updateRuntimeBadge(); persistWorkspace(); };
   document.getElementById('btn-run').onclick = runActiveFile;
   document.getElementById('btn-stop').onclick = () => api && api.stopRun();
   document.getElementById('btn-save').onclick = saveActiveFile;

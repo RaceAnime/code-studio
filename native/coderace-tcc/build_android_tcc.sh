@@ -174,6 +174,10 @@ cat > "$BUILD_TMP/test_all_libs.c" <<'EOF'
 #include <getopt.h>
 #include <search.h>
 #include <alloca.h>
+#include <complex.h>
+#include <wchar.h>
+#include <wctype.h>
+#include <fenv.h>
 
 typedef struct { int x; int y; } Point;
 
@@ -189,9 +193,14 @@ int main(void) {
     qsort(arr, 4, sizeof(int), cmp_int);
     char buf[64];
     strcpy(buf, "hello");
-    double r = sqrt(16.0) + sin(0.0) + pow(2.0, 3.0);
+    bool ok = (strlen(buf) == 5);
+    double r = sqrt(16.0) + sin(0.0) + cos(0.0) + pow(2.0, 3.0) + floor(2.9) + ceil(1.1) + fabs(-3.5);
+    time_t now = time(NULL);
+    struct tm *tm_info = localtime(&now);
+    char tbuf[32];
+    if (tm_info) strftime(tbuf, sizeof(tbuf), "%Y-%m-%d", tm_info);
     Point p = { arr[0], toupper('a') };
-    printf("%s %d %.1f %d %d\n", buf, (int)strlen(buf), r, p.x, isdigit('5'));
+    printf("%s %d %.1f %d %d %d %s\n", buf, (int)strlen(buf), r, p.x, isdigit('5'), (int)ok, tbuf);
     free(arr);
     return 0;
 }
@@ -210,7 +219,10 @@ EOF
     sed -n '45,70p' "$STAGE/include/bits/ioctl.h" || true
     exit 1
   }
-echo "SUCCESS: ALL 29 C/POSIX headers parsed and compiled cleanly with aarch64-tcc!"
+echo "SUCCESS: ALL 33 C/POSIX headers (incl. math, time, bool, complex, wchar, fenv) parsed and compiled cleanly with aarch64-tcc!"
+
+echo "bionic-tcc-arm64-v8a-v2" > "$STAGE/BUNDLE_VERSION"
+[ -f "$STAGE/include/aarch64-linux-android/asm/types.h" ] || { echo "ERROR: missing arch asm/types.h" >&2; exit 1; }
 
 echo "=== 7. Copying artifacts into Android project ==="
 mkdir -p "$REPO_ROOT/app/src/main/jniLibs/arm64-v8a" "$REPO_ROOT/app/src/main/assets"
@@ -218,7 +230,7 @@ cp "$BUILD_TMP/libtcc.so" "$REPO_ROOT/app/src/main/jniLibs/arm64-v8a/libtcc.so"
 chmod 755 "$REPO_ROOT/app/src/main/jniLibs/arm64-v8a/libtcc.so"
 
 rm -f "$REPO_ROOT/app/src/main/assets/tcc_sysroot.zip"
-(cd "$STAGE" && zip -9 -r -q "$REPO_ROOT/app/src/main/assets/tcc_sysroot.zip" tcc include)
-unzip -l "$REPO_ROOT/app/src/main/assets/tcc_sysroot.zip" | grep -E "tcc/(runmain\.o|libtcc1\.a|coderace_compat\.h)"
+(cd "$STAGE" && zip -9 -r -q "$REPO_ROOT/app/src/main/assets/tcc_sysroot.zip" BUNDLE_VERSION tcc include)
+unzip -l "$REPO_ROOT/app/src/main/assets/tcc_sysroot.zip" | grep -E "(BUNDLE_VERSION|tcc/(runmain\.o|libtcc1\.a|coderace_compat\.h))"
 
 ls -lh "$REPO_ROOT/app/src/main/jniLibs/arm64-v8a/libtcc.so" "$REPO_ROOT/app/src/main/assets/tcc_sysroot.zip"

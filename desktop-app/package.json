@@ -1,7 +1,7 @@
 {
   "name": "day-coder-desktop",
   "productName": "Day Coder",
-  "version": "4.1.0",
+  "version": "4.2.0",
   "description": "Independent dual-mode desktop IDE with bundled offline full GCC/G++ (w64devkit MinGW-w64), Python 3.12, Node.js, SQLite3, live HTML preview, CodeMirror editor, and unified interactive terminal.",
   "main": "main.js",
   "author": "RaceAnime",

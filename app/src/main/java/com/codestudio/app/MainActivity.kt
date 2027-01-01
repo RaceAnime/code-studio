@@ -155,9 +155,11 @@ import com.codestudio.app.engine.LocalDbRunner
 import com.codestudio.app.engine.MiniCLikeRunner
 import com.codestudio.app.engine.MiniPythonRunner
 import com.codestudio.app.engine.NativeCRunner
+import com.codestudio.app.engine.NativePythonRunner
 import com.codestudio.app.engine.OnlineCodeRunner
 import com.codestudio.app.engine.RunMode
 import com.codestudio.app.engine.SyntaxHighlighter
+import com.codestudio.app.engine.TypeScriptTranspiler
 import com.codestudio.app.engine.UpdateCheckResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -390,6 +392,7 @@ private fun DayCoderRoot(
     var terminalSelection by remember { mutableStateOf(TextRange.Zero) }
     var errRanges by remember { mutableStateOf<List<Pair<Int, Int>>>(emptyList()) }
     var activeNativeSession by remember { mutableStateOf<NativeCRunner.Session?>(null) }
+    var activePySession by remember { mutableStateOf<NativePythonRunner.Session?>(null) }
     var waitingForInput by remember { mutableStateOf(false) }
     val inputQueue = remember { LinkedBlockingQueue<String>() }
     val cancelSignal = remember { "__CANCEL__" }
@@ -402,6 +405,8 @@ private fun DayCoderRoot(
     val terminalFocus = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     val nativeCAvailable = remember { NativeCRunner.isAvailable(context) }
+    val nativePyAvailable = remember { NativePythonRunner.isAvailable(context) }
+    val offlineTsAvailable = remember { TypeScriptTranspiler.isAvailable(context) }
 
     var showFiles by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
@@ -458,6 +463,8 @@ private fun DayCoderRoot(
     fun stopExecution() {
         activeNativeSession?.stop()
         activeNativeSession = null
+        activePySession?.stop()
+        activePySession = null
         if (waitingForInput) {
             inputQueue.offer(cancelSignal)
         }
@@ -466,19 +473,22 @@ private fun DayCoderRoot(
     }
 
     fun submitTerminalLine(line: String) {
-        val session = activeNativeSession
-        if (session != null) {
-            session.sendLine(line)
-        } else {
-            waitingForInput = false
-            inputQueue.offer(line)
+        val cSess = activeNativeSession
+        val pySess = activePySession
+        when {
+            cSess != null -> cSess.sendLine(line)
+            pySess != null -> pySess.sendLine(line)
+            else -> {
+                waitingForInput = false
+                inputQueue.offer(line)
+            }
         }
     }
 
-    fun runJsOffline(code: String) {
+    fun runJsOffline(code: String, engineLabel: String = "Offline JS (ES6+)") {
         val wv = jsWebView ?: run {
             running = false
-            result = CodeRunResult("", "JS engine initializing — tap Run again", 0L, "Offline JS")
+            result = CodeRunResult("", "JS engine initializing — tap Run again", 0L, engineLabel)
             return
         }
         val esc = JSONObject.quote(code)
@@ -496,62 +506,95 @@ private fun DayCoderRoot(
             })();
             </script></body></html>
         """.trimIndent()
+        wv.tag = engineLabel
         wv.loadDataWithBaseURL("about:blank", html, "text/html", "UTF-8", null)
     }
 
-    fun execute() {
-        if (running) stopExecution()
-        persist()
-        val code = editorValue.text
-        val lang = activeLang
-        val preTypedStdin = pendingInput
-        inputQueue.clear()
-        waitingForInput = false
-        activeNativeSession?.stop()
-        activeNativeSession = null
-        committedOutput = ""
-        pendingInput = ""
-        terminalSelection = TextRange.Zero
-        errRanges = emptyList()
-        result = null
-
-        if (lang == CodeLanguage.HTML) {
-            htmlPreview = code
-            showHtmlPreview = true
-            val info = "Live HTML/CSS/JS preview updated."
-            committedOutput = info
-            result = CodeRunResult(info, "", 0L, "Local Preview", isInfo = true)
+    fun runTsOffline(code: String) {
+        val wv = jsWebView ?: run {
+            running = false
+            result = CodeRunResult("", "TypeScript engine initializing — tap Run again", 0L, "Offline TS (tsc 5.6)")
             return
         }
-        showHtmlPreview = false
-        if (lang == CodeLanguage.JSON) {
-            val res = LocalDbRunner.validateJson(code)
-            result = res
-            if (res.output.isNotEmpty()) appendTerminalChunk(res.output)
-            if (res.error.isNotEmpty()) appendTerminalChunk(res.error, isError = true)
-            return
-        }
-        val useOnline = when (runMode) {
-            RunMode.ONLINE -> lang.wandboxCompiler != null
-            RunMode.OFFLINE -> false
-            RunMode.AUTO -> !lang.offlineCapable && lang.wandboxCompiler != null
-        }
-        running = true
-        if (useOnline) {
-            scope.launch {
-                val res = withContext(Dispatchers.IO) { OnlineCodeRunner.execute(lang, code, preTypedStdin) }
-                result = res
-                if (res.output.isNotEmpty()) appendTerminalChunk(res.output)
-                if (res.error.isNotEmpty()) {
-                    if (committedOutput.isNotEmpty() && !committedOutput.endsWith("\n")) appendTerminalChunk("\n")
-                    appendTerminalChunk(res.error, isError = true)
-                }
+        scope.launch {
+            val tsSrc = withContext(Dispatchers.IO) { TypeScriptTranspiler.loadCompilerScript(context) }
+            if (tsSrc == null) {
                 running = false
+                val msg = "Offline TypeScript compiler bundle missing. Switch to Online mode."
+                result = CodeRunResult("", msg, 0L, "Offline TS")
+                appendTerminalChunk(msg, isError = true)
+                return@launch
             }
-        } else {
-            when (lang) {
-                CodeLanguage.JAVASCRIPT -> runJsOffline(code)
-                CodeLanguage.PYTHON -> scope.launch {
+            val esc = JSONObject.quote(code)
+            val safeTs = tsSrc.replace("</script", "<\\/script", ignoreCase = true)
+            val html = """
+                <!DOCTYPE html><html><body>
+                <script>$safeTs</script>
+                <script>
+                (function(){
+                  var logs=[], errs=[], t0=Date.now();
+                  function f(a){ if(typeof a==='object'&&a!==null){ try{return JSON.stringify(a);}catch(e){return String(a);} } return String(a); }
+                  console.log=function(){ logs.push(Array.prototype.slice.call(arguments).map(f).join(' ')); };
+                  console.info=console.log;
+                  console.warn=function(){ logs.push('[warn] '+Array.prototype.slice.call(arguments).map(f).join(' ')); };
+                  console.error=function(){ errs.push(Array.prototype.slice.call(arguments).map(f).join(' ')); };
+                  try {
+                    var res = ts.transpileModule($esc, {
+                      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None, strict: false },
+                      reportDiagnostics: true
+                    });
+                    if (res.diagnostics && res.diagnostics.length) {
+                      res.diagnostics.forEach(function(d){
+                        var msg = ts.flattenDiagnosticMessageText(d.messageText, '\n');
+                        errs.push('[TS' + d.code + '] ' + msg);
+                      });
+                    }
+                    eval(res.outputText);
+                  } catch(e){ errs.push((e.name?e.name+': ':'')+(e.message||String(e))); }
+                  if(window.CsJs) window.CsJs.finish(logs.join('\n'), errs.join('\n'), Date.now()-t0);
+                })();
+                </script></body></html>
+            """.trimIndent()
+            wv.tag = "Offline TS (tsc 5.6 + ES2022)"
+            wv.loadDataWithBaseURL("about:blank", html, "text/html", "UTF-8", null)
+        }
+    }
+
+    fun executeOffline(lang: CodeLanguage, code: String, preTypedStdin: String) {
+        when (lang) {
+            CodeLanguage.JAVASCRIPT -> runJsOffline(code)
+            CodeLanguage.TYPESCRIPT -> if (offlineTsAvailable) {
+                runTsOffline(code)
+            } else {
+                running = false
+                val msg = "TypeScript offline bundle not found. Switch to Online mode."
+                result = CodeRunResult("", msg, 0L, "Offline TS")
+                appendTerminalChunk(msg, isError = true)
+            }
+            CodeLanguage.PYTHON -> if (nativePyAvailable) {
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        NativePythonRunner.run(
+                            context = context,
+                            code = code,
+                            initialStdin = preTypedStdin,
+                            onSessionReady = { session ->
+                                mainHandler.post { activePySession = session }
+                            },
+                            onStdoutChunk = { chunk ->
+                                mainHandler.post { appendTerminalChunk(chunk, isError = false) }
+                            },
+                            onStderrChunk = { chunk ->
+                                mainHandler.post { appendTerminalChunk(chunk, isError = true) }
+                            }
+                        )
+                    }
+                    activePySession = null
+                    result = res
+                    running = false
+                }
+            } else {
+                scope.launch {
                     val res = withContext(Dispatchers.Default) {
                         MiniPythonRunner.run(
                             code = code,
@@ -569,7 +612,7 @@ private fun DayCoderRoot(
                                 if (v == cancelSignal) null else v
                             },
                             echoInput = false
-                        ).copy(engineLabel = "Offline Python")
+                        ).copy(engineLabel = "Offline Python (Core Subset)")
                     }
                     result = res
                     committedOutput = res.output
@@ -580,61 +623,31 @@ private fun DayCoderRoot(
                     waitingForInput = false
                     running = false
                 }
-                CodeLanguage.C -> if (nativeCAvailable) {
-                    scope.launch {
-                        val res = withContext(Dispatchers.IO) {
-                            NativeCRunner.run(
-                                context = context,
-                                code = code,
-                                initialStdin = preTypedStdin,
-                                onSessionReady = { session ->
-                                    mainHandler.post { activeNativeSession = session }
-                                },
-                                onStdoutChunk = { chunk ->
-                                    mainHandler.post { appendTerminalChunk(chunk, isError = false) }
-                                },
-                                onStderrChunk = { chunk ->
-                                    mainHandler.post { appendTerminalChunk(chunk, isError = true) }
-                                }
-                            )
-                        }
-                        activeNativeSession = null
-                        result = res
-                        running = false
+            }
+            CodeLanguage.C -> if (nativeCAvailable) {
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        NativeCRunner.run(
+                            context = context,
+                            code = code,
+                            initialStdin = preTypedStdin,
+                            onSessionReady = { session ->
+                                mainHandler.post { activeNativeSession = session }
+                            },
+                            onStdoutChunk = { chunk ->
+                                mainHandler.post { appendTerminalChunk(chunk, isError = false) }
+                            },
+                            onStderrChunk = { chunk ->
+                                mainHandler.post { appendTerminalChunk(chunk, isError = true) }
+                            }
+                        )
                     }
-                } else {
-                    scope.launch {
-                        val res = withContext(Dispatchers.Default) {
-                            MiniCLikeRunner.run(
-                                lang = lang,
-                                code = code,
-                                stdin = preTypedStdin,
-                                onOutput = { txt ->
-                                    mainHandler.post {
-                                        committedOutput = txt
-                                        terminalSelection = TextRange((committedOutput + pendingInput).length)
-                                    }
-                                },
-                                onWaitInput = {
-                                    mainHandler.post { waitingForInput = true }
-                                    val v = inputQueue.take()
-                                    mainHandler.post { waitingForInput = false }
-                                    if (v == cancelSignal) null else v
-                                },
-                                echoInput = false
-                            )
-                        }
-                        result = res
-                        committedOutput = res.output
-                        if (res.error.isNotEmpty()) {
-                            if (committedOutput.isNotEmpty() && !committedOutput.endsWith("\n")) appendTerminalChunk("\n")
-                            appendTerminalChunk(res.error, isError = true)
-                        }
-                        waitingForInput = false
-                        running = false
-                    }
+                    activeNativeSession = null
+                    result = res
+                    running = false
                 }
-                CodeLanguage.CPP, CodeLanguage.JAVA -> scope.launch {
+            } else {
+                scope.launch {
                     val res = withContext(Dispatchers.Default) {
                         MiniCLikeRunner.run(
                             lang = lang,
@@ -664,20 +677,115 @@ private fun DayCoderRoot(
                     waitingForInput = false
                     running = false
                 }
-                CodeLanguage.SQL -> scope.launch {
-                    val res = withContext(Dispatchers.Default) { LocalDbRunner.runSql(code) }
-                    result = res
-                    if (res.output.isNotEmpty()) appendTerminalChunk(res.output)
-                    if (res.error.isNotEmpty()) appendTerminalChunk(res.error, isError = true)
-                    running = false
-                }
-                else -> {
-                    running = false
-                    val msg = "${lang.label} requires Online mode. Tap the Online pill above."
-                    result = CodeRunResult("", msg, 0L, "Offline")
-                    appendTerminalChunk(msg, isError = true)
-                }
             }
+            CodeLanguage.CPP, CodeLanguage.JAVA -> scope.launch {
+                val res = withContext(Dispatchers.Default) {
+                    MiniCLikeRunner.run(
+                        lang = lang,
+                        code = code,
+                        stdin = preTypedStdin,
+                        onOutput = { txt ->
+                            mainHandler.post {
+                                committedOutput = txt
+                                terminalSelection = TextRange((committedOutput + pendingInput).length)
+                            }
+                        },
+                        onWaitInput = {
+                            mainHandler.post { waitingForInput = true }
+                            val v = inputQueue.take()
+                            mainHandler.post { waitingForInput = false }
+                            if (v == cancelSignal) null else v
+                        },
+                        echoInput = false
+                    )
+                }
+                result = res
+                committedOutput = res.output
+                if (res.error.isNotEmpty()) {
+                    if (committedOutput.isNotEmpty() && !committedOutput.endsWith("\n")) appendTerminalChunk("\n")
+                    appendTerminalChunk(res.error, isError = true)
+                }
+                waitingForInput = false
+                running = false
+            }
+            CodeLanguage.SQL -> scope.launch {
+                val res = withContext(Dispatchers.Default) { LocalDbRunner.runSql(code) }
+                result = res
+                if (res.output.isNotEmpty()) appendTerminalChunk(res.output)
+                if (res.error.isNotEmpty()) appendTerminalChunk(res.error, isError = true)
+                running = false
+            }
+            else -> {
+                running = false
+                val msg = "${lang.label} requires Online mode. Tap the Online pill above."
+                result = CodeRunResult("", msg, 0L, "Offline")
+                appendTerminalChunk(msg, isError = true)
+            }
+        }
+    }
+
+    fun execute() {
+        if (running) stopExecution()
+        persist()
+        val code = editorValue.text
+        val lang = activeLang
+        val preTypedStdin = pendingInput
+        inputQueue.clear()
+        waitingForInput = false
+        activeNativeSession?.stop()
+        activeNativeSession = null
+        activePySession?.stop()
+        activePySession = null
+        committedOutput = ""
+        pendingInput = ""
+        terminalSelection = TextRange.Zero
+        errRanges = emptyList()
+        result = null
+
+        if (lang == CodeLanguage.HTML) {
+            htmlPreview = code
+            showHtmlPreview = true
+            val info = "Live HTML/CSS/JS preview updated."
+            committedOutput = info
+            result = CodeRunResult(info, "", 0L, "Local Preview", isInfo = true)
+            return
+        }
+        showHtmlPreview = false
+        if (lang == CodeLanguage.JSON) {
+            val res = LocalDbRunner.validateJson(code)
+            result = res
+            if (res.output.isNotEmpty()) appendTerminalChunk(res.output)
+            if (res.error.isNotEmpty()) appendTerminalChunk(res.error, isError = true)
+            return
+        }
+        val canOffline = when (lang) {
+            CodeLanguage.TYPESCRIPT -> offlineTsAvailable
+            else -> lang.offlineCapable
+        }
+        val useOnline = when (runMode) {
+            RunMode.ONLINE -> lang.wandboxCompiler != null
+            RunMode.OFFLINE -> false
+            RunMode.AUTO -> !canOffline && lang.wandboxCompiler != null
+        }
+        running = true
+        if (useOnline) {
+            scope.launch {
+                val res = withContext(Dispatchers.IO) { OnlineCodeRunner.execute(lang, code, preTypedStdin) }
+                if (runMode == RunMode.AUTO && canOffline && res.engineLabel.contains("unreachable", ignoreCase = true)) {
+                    appendTerminalChunk("Online runner unreachable — falling back to offline engine.\n", isError = true)
+                    executeOffline(lang, code, preTypedStdin)
+                    return@launch
+                }
+                result = res
+                if (res.output.isNotEmpty()) appendTerminalChunk(res.output)
+                if (res.error.isNotEmpty()) {
+                    if (committedOutput.isNotEmpty() && !committedOutput.endsWith("\n")) appendTerminalChunk("\n")
+                    appendTerminalChunk(res.error, isError = true)
+                }
+                running = false
+            }
+        } else {
+            executeOffline(lang, code, preTypedStdin)
         }
     }
 
@@ -751,7 +859,8 @@ private fun DayCoderRoot(
                         if (committedOutput.isNotEmpty() && !committedOutput.endsWith("\n")) appendTerminalChunk("\n")
                         appendTerminalChunk(err, isError = true)
                     }
-                    result = CodeRunResult(out, err, ms, "Offline JS (ES6+)")
+                    val engineLbl = (jsWebView?.tag as? String)?.trim('"').takeUnless { it.isNullOrBlank() } ?: "Offline JS (ES6+)"
+                    result = CodeRunResult(out, err, ms, engineLbl)
                 }, "CsJs")
                 webViewClient = object : WebViewClient() {
                     override fun shouldInterceptRequest(v: WebView?, r: WebResourceRequest?): WebResourceResponse? =
@@ -1470,19 +1579,18 @@ private fun DayCoderRoot(
                             Icon(Icons.Rounded.Terminal, null, tint = accent, modifier = Modifier.size(15.dp))
                             Text(
                                 when {
-                                    waitingForInput || (running && activeNativeSession != null) -> "TERMINAL · type & press Enter"
+                                    waitingForInput || (running && (activeNativeSession != null || activePySession != null)) ->
+                                        "TERMINAL · type & press Enter"
                                     running -> "TERMINAL · running…"
                                     result != null -> buildString {
                                         append(result!!.engineLabel.ifBlank { "TERMINAL" })
                                         if (result!!.elapsedMs > 0) append(" · ${result!!.elapsedMs} ms")
                                     }
-                                    activeLang == CodeLanguage.C && nativeCAvailable && runMode != RunMode.ONLINE ->
-                                        "TERMINAL · Offline C (Full Bionic)"
-                                    else -> "TERMINAL"
+                                    else -> "TERMINAL · ${activeLang.activeEngineHint(runMode, nativeCAvailable, nativePyAvailable, offlineTsAvailable)}"
                                 },
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (waitingForInput || (running && activeNativeSession != null)) accent else muted,
+                                color = if (waitingForInput || (running && (activeNativeSession != null || activePySession != null))) accent else muted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

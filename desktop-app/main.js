@@ -1,13 +1,14 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const https = require('https');
 const { spawn, execFileSync } = require('child_process');
 const { LANGUAGES } = require('./languages');
+const { executeOnline } = require('./online');
 
 let mainWindow = null;
 let activeChild = null;
+let activeOnlineAbort = null;
 let activeRunAborted = false;
 
 function logDebug(msg) {
@@ -92,6 +93,10 @@ function sendDone(engine, elapsedMs, code = 0) {
 
 function stopActive() {
   activeRunAborted = true;
+  if (activeOnlineAbort) {
+    try { activeOnlineAbort(); } catch {}
+    activeOnlineAbort = null;
+  }
   if (activeChild) {
     try {
       if (process.platform === 'win32' && activeChild.pid) {
@@ -135,62 +140,37 @@ function spawnInteractive(cmd, args, opts, cb) {
   });
 }
 
-function runOnlineWandbox(lang, code, stdinText, t0) {
+async function runOnlineMulti(lang, code, stdinText, t0, fallbackToOffline) {
   if (!lang.wandbox) {
-    sendData(`${lang.label} runs locally only.\n`, true);
-    sendDone('Local', Date.now() - t0, 1);
+    sendData(`${lang.label} runs locally only.\n`, false);
+    sendDone('Local', Date.now() - t0, 0);
     return;
   }
-  const payload = JSON.stringify({
-    compiler: lang.wandbox,
-    code,
-    stdin: stdinText || '',
-    save: false
+  const res = await executeOnline(lang, code, stdinText, {
+    electronNet: net,
+    onAbortRegister: (fn) => { activeOnlineAbort = fn; }
   });
-  const req = https.request({
-    hostname: 'wandbox.org',
-    path: '/api/compile.json',
-    method: 'POST',
-    timeout: 25000,
-    headers: {
-      'Content-Type': 'application/json; charset=UTF-8',
-      'Content-Length': Buffer.byteLength(payload),
-      'User-Agent': 'DayCoderDesktop/4.1.0'
+  activeOnlineAbort = null;
+  if (activeRunAborted || res.aborted) return;
+
+  if (!res.ok) {
+    sendData(`Online ${lang.label} failed: ${res.error}\n`, true);
+    if (typeof fallbackToOffline === 'function') {
+      sendData(`Auto mode: falling back to offline ${lang.label} runtime…\n\n`, false);
+      fallbackToOffline();
+      return;
     }
-  }, (res) => {
-    let body = '';
-    res.on('data', (c) => { body += c.toString('utf8'); });
-    res.on('end', () => {
-      if (activeRunAborted) return;
-      if (res.statusCode < 200 || res.statusCode >= 300) {
-        sendData(`Online compiler error (HTTP ${res.statusCode}): ${body.slice(0, 300)}\n`, true);
-        sendDone('Online error', Date.now() - t0, 1);
-        return;
-      }
-      try {
-        const json = JSON.parse(body);
-        if (json.program_output) sendData(json.program_output, false);
-        else if (json.compiler_output) sendData(json.compiler_output, false);
-        if (json.compiler_error) sendData(json.compiler_error + '\n', true);
-        if (json.program_error) sendData(json.program_error + '\n', true);
-        if (!json.program_output && !json.compiler_output && !json.compiler_error && !json.program_error) {
-          sendData(`(No output — exit code ${json.status ?? 0})\n`, false);
-        }
-        sendDone(`Online · ${lang.wandbox}`, Date.now() - t0, Number(json.status || 0));
-      } catch (e) {
-        sendData(`Invalid response: ${e.message}\n`, true);
-        sendDone('Online error', Date.now() - t0, 1);
-      }
-    });
-  });
-  req.on('error', (err) => {
-    if (activeRunAborted) return;
-    sendData(`Online ${lang.label} failed: ${err.message}\nCheck internet connection or use bundled offline languages (C, C++, Python, JavaScript, SQL, HTML, JSON).\n`, true);
-    sendDone('Online (offline?)', Date.now() - t0, 1);
-  });
-  req.on('timeout', () => req.destroy(new Error('Request timed out')));
-  req.write(payload);
-  req.end();
+    sendData('Tip: Check your internet connection or use bundled offline languages (C, C++, Python, JavaScript, SQL, HTML, JSON).\n', true);
+    sendDone('Online (unreachable)', Date.now() - t0, 1);
+    return;
+  }
+
+  if (res.stdout) sendData(res.stdout, false);
+  if (res.stderr) sendData(res.stderr + (res.stderr.endsWith('\n') ? '' : '\n'), true);
+  if (!res.stdout && !res.stderr) {
+    sendData(`(No output — exit code ${res.exitCode ?? 0})\n`, false);
+  }
+  sendDone(res.engine, Date.now() - t0, res.exitCode ?? 0);
 }
 
 function handleRun({ langId, code, mode, preStdin }) {
@@ -233,16 +213,12 @@ function handleRun({ langId, code, mode, preStdin }) {
   );
 
   const useOffline = mode === 'offline' || (mode === 'auto' && localAvailable);
-  if (!useOffline) {
-    runOnlineWandbox(lang, code, preStdin, t0);
-    return;
-  }
-
-  if (!localAvailable) {
-    sendData(`No local runtime installed for ${lang.label}. Switch mode to Auto or Online!\n`, true);
-    sendDone('Missing local runtime', Date.now() - t0, 1);
-    return;
-  }
+  const runLocalNow = () => {
+    if (!localAvailable) {
+      sendData(`No local runtime installed for ${lang.label}. Switch mode to Auto or Online!\n`, true);
+      sendDone('Missing local runtime', Date.now() - t0, 1);
+      return;
+    }
 
   const makeChildEnv = (extraPath) => {
     const env = Object.assign({}, process.env);
@@ -319,6 +295,13 @@ function handleRun({ langId, code, mode, preStdin }) {
     fs.writeFileSync(src, code, 'utf8');
     spawnInteractive(rt.bash, [src], { cwd: tmpDir }, (ec) => sendDone('Local Bash', Date.now() - t0, ec));
   }
+  };
+
+  if (!useOffline) {
+    runOnlineMulti(lang, code, preStdin, t0, (mode === 'auto' && localAvailable) ? runLocalNow : null);
+    return;
+  }
+  runLocalNow();
 }
 
 function createWindow() {

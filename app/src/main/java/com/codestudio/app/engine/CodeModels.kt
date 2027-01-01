@@ -160,7 +160,7 @@ func main() {
     ),
     TYPESCRIPT(
         id = "typescript", label = "TS", ext = "ts", accentHex = "#3B82F6",
-        offlineCapable = false, wandboxCompiler = "typescript-5.6.2", wandboxFallback = null,
+        offlineCapable = true, wandboxCompiler = "typescript-5.6.2", wandboxFallback = null,
         template = """const add = (a: number, b: number): number => a + b;
 console.log("7 + 35 =", add(7, 35));
 """
@@ -197,6 +197,44 @@ done
                 "zsh" -> BASH
                 else -> PYTHON
             }
+        }
+    }
+
+    fun activeEngineHint(
+        mode: RunMode,
+        nativeCAvailable: Boolean,
+        nativePythonAvailable: Boolean,
+        offlineTsAvailable: Boolean
+    ): String {
+        val online = when (mode) {
+            RunMode.ONLINE -> wandboxCompiler != null
+            RunMode.OFFLINE -> false
+            RunMode.AUTO -> when (this) {
+                TYPESCRIPT -> !offlineTsAvailable
+                else -> !offlineCapable && wandboxCompiler != null
+            }
+        }
+        if (online) {
+            return when (this) {
+                GO -> "Online Go (go.dev Playground)"
+                RUST -> "Online Rust (rust-lang Playground)"
+                BASH -> "Online Bash (Wandbox)"
+                JAVA -> "Online Java (JDK 21 · Wandbox/Godbolt)"
+                TYPESCRIPT -> "Online TypeScript (Wandbox)"
+                else -> "Online ${label} (${wandboxCompiler ?: "cloud"})"
+            }
+        }
+        return when (this) {
+            C -> if (nativeCAvailable) "Offline C (TinyCC + Full Bionic)" else "Offline C (Core Subset)"
+            CPP -> "Offline C++ (Core Subset · Online for GCC 13)"
+            JAVA -> "Offline Java (Core Subset · Online for JDK 21)"
+            PYTHON -> if (nativePythonAvailable) "Offline Python 3.14 (Full CPython)" else "Offline Python (Core Subset)"
+            JAVASCRIPT -> "Offline JS (ES6+ WebView)"
+            TYPESCRIPT -> if (offlineTsAvailable) "Offline TS (tsc 5.6 + WebView)" else "Requires Online mode"
+            HTML -> "Offline HTML/CSS/JS Preview"
+            SQL -> "Offline SQLite (Full built-in)"
+            JSON -> "Offline JSON Validator"
+            else -> "Requires Online mode"
         }
     }
 }
@@ -346,6 +384,11 @@ object LocalDbRunner {
             val ch = sql[i]
             if (!inS && !inD && ch == '-' && i + 1 < sql.length && sql[i + 1] == '-') {
                 while (i < sql.length && sql[i] != '\n') i++; continue
+            }
+            if (!inS && !inD && ch == '/' && i + 1 < sql.length && sql[i + 1] == '*') {
+                val end = sql.indexOf("*/", i + 2)
+                i = if (end == -1) sql.length else end + 2
+                continue
             }
             if (ch == '\'' && !inD) inS = !inS
             else if (ch == '"' && !inS) inD = !inD

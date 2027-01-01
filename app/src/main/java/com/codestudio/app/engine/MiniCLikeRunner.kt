@@ -61,9 +61,9 @@ object MiniCLikeRunner {
         }
 
         val label = when (lang) {
-            CodeLanguage.C -> "Offline C Interpreter"
-            CodeLanguage.CPP -> "Offline C++ Interpreter"
-            else -> "Offline Java Interpreter"
+            CodeLanguage.C -> "Offline C (Core Subset)"
+            CodeLanguage.CPP -> "Offline C++ (Core Subset)"
+            else -> "Offline Java (Core Subset)"
         }
 
         val cleaned = stripCommentsAndPreprocessor(code, lang)
