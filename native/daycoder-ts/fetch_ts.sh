@@ -16,5 +16,6 @@ TS_URL="https://registry.npmjs.org/typescript/-/typescript-${TS_VER}.tgz"
 echo "=== Downloading TypeScript ${TS_VER} (lib/typescript.js) ==="
 curl -fsSL --retry 3 "$TS_URL" -o "$BUILD_TMP/ts.tgz"
 tar -xzf "$BUILD_TMP/ts.tgz" -C "$BUILD_TMP" package/lib/typescript.js
-gzip -9 -c "$BUILD_TMP/package/lib/typescript.js" > "$ASSETS_OUT/typescript.js.gz"
-ls -lh "$ASSETS_OUT/typescript.js.gz"
+# Store raw .js — Android aapt2 automatically deflates it to ~1.6 MB inside the APK and keeps exact asset name
+cp "$BUILD_TMP/package/lib/typescript.js" "$ASSETS_OUT/typescript.js"
+ls -lh "$ASSETS_OUT/typescript.js"

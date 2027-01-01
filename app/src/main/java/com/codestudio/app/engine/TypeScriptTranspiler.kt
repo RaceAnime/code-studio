@@ -1,15 +1,15 @@
 package com.codestudio.app.engine
 
 import android.content.Context
-import java.util.zip.GZIPInputStream
 
 /**
- * Loads the bundled official TypeScript 5.6.2 compiler (`assets/typescript.js.gz`)
+ * Loads the bundled official TypeScript 5.6.2 compiler (`assets/typescript.js`)
  * strictly offline from app assets so TypeScript transpiles and runs locally inside
  * Day Coder's sandboxed WebView with zero network calls.
+ * (Android's APK packager automatically compresses `typescript.js` to ~1.6 MB.)
  */
 object TypeScriptTranspiler {
-    private const val ASSET_NAME = "typescript.js.gz"
+    private const val ASSET_NAME = "typescript.js"
 
     @Volatile
     private var cachedSource: String? = null
@@ -22,10 +22,8 @@ object TypeScriptTranspiler {
     fun loadCompilerScript(context: Context): String? {
         cachedSource?.let { return it }
         return runCatching {
-            context.assets.open(ASSET_NAME).use { raw ->
-                GZIPInputStream(raw.buffered()).bufferedReader(Charsets.UTF_8).use { r ->
-                    r.readText()
-                }
+            context.assets.open(ASSET_NAME).bufferedReader(Charsets.UTF_8).use { r ->
+                r.readText()
             }.also { cachedSource = it }
         }.getOrNull()
     }
